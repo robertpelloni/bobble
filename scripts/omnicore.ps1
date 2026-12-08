@@ -66,6 +66,10 @@ switch ($Command) {
     # cargo, so mobile type errors could land unnoticed. Invokes tsc via node
     # directly — npx from a node_modules-only cwd fails to resolve its own CLI.
     Push-Location omnicore-mobile; try { node node_modules/typescript/bin/tsc --noEmit; if ($LASTEXITCODE -ne 0) { throw 'mobile typecheck failed' } } finally { Pop-Location }
+    # Mobile money-math unit tests (v1.20.10): node:test + Node type
+    # stripping load amounts.ts directly — no framework dependency. The
+    # vectors mirror the Rust parse tests so cross-surface drift is caught.
+    node --test omnicore-mobile/src/lib/amounts.test.mjs; if ($LASTEXITCODE -ne 0) { throw 'mobile amount tests failed' }
     Invoke-BelowNormal 'cargo' @('test', '--workspace')
     Write-Host '=== All OmniCore tests passed ==='
   }

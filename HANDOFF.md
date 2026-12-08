@@ -316,3 +316,15 @@ Coordinator identity: **[pi coding agent in C:/Users/hyper/workspace/bobble on t
 - MANUAL.md version header synced to v1.20.9. Version bumped across the 7 standard files + Cargo.lock. Full gate re-run green.
 
 **Successor note:** README/MANUAL/DEPLOY are now accurate as of 1.20.9 — future feature work must mirror itself into all three in the same commit (the v1.20.2-era drift took a dedicated cleanup cycle; don't repeat it).
+
+## Session 2026-12-08 (v1.20.10) — [pi coding agent in C:\Users\hyper\workspace\bobble] — Mobile money-math under test
+
+**Shipped:** the mobile amount code is now pure, extracted, and unit-tested with cross-surface parity vectors.
+
+- `omnicore-mobile/src/lib/amounts.ts`: `parseAmountToBase` / `formatBase` / `AssetId` / `ASSET_DECIMALS` / `ASSET_TICKER` moved out of PaymentsScreen (React-free, dependency-free). Screen imports them (re-exports `AssetId` to keep its public surface).
+- `amounts.test.mjs`: node:test + Node 24 type stripping (loads .ts directly — `process.features.typescript === 'strip'`), NO framework dependency. Parse vectors are IDENTICAL to Rust's `test_parse_amount_to_base` — if either side drifts, one suite goes red. 4 tests / 4 pass. Wired into `omnicore.ps1 test` after the mobile tsc step.
+- **Extraction failure mode, relearned:** the first edit that "removed" formatBase matched the wrong variant and left a stale copy referencing the moved-out `ASSET_DECIMALS` (tsc caught it: TS2440 import conflict + TS2304 undeclared). After ANY extraction edit, re-run the type checker BEFORE declaring victory — grep for the old symbol name too.
+- Transient `link.exe 0xffffffff` flake on `cargo test --workspace` reconfirmed (v1.20.6 note): re-run the cargo step, don't debug it the first time.
+- Gate: 160 engine + 24 desktop + 4 mobile amount tests green; mobile tsc clean; frontend build green.
+
+**Still blocked on the user (unchanged):** Matrix credentials (Milestone 8), monero-wallet-rpc + staged wallet (first real payment), GitHub Actions billing, muse.ai re-login + Edge `--remote-debugging-port=9222` (dual-agent audit; Edge currently runs WITHOUT the flag and I won't restart the user's browser unasked).

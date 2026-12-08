@@ -2,6 +2,8 @@
 
 Document every adjustment. Track a single, global version string/date/build number sourced from a single text file (like VERSION.md) rather than hardcoding it into application logic.
 
+- 1.20.10:
+  - Mobile money-math under test (2026-12-08): `parseAmountToBase` / `formatBase` extracted from PaymentsScreen into `omnicore-mobile/src/lib/amounts.ts` (pure, React-free) with zero-dependency unit tests (`amounts.test.mjs`, node:test + Node type stripping — no framework added). The parse vectors are kept IDENTICAL to Rust's `test_parse_amount_to_base`, so desktop/mobile money-code drift now breaks one of the two suites. Covers integer-only parsing, every rejection message (empty/zero/negative/non-numeric/over-precision), the unsafe-range refusal, and the formatBase honesty guard for lossy u64 rows. Wired into `omnicore.ps1 test` so the gate runs it forever.
 - 1.20.9:
   - Docs governance sync (2026-12-08): README status caught up from v1.20.2 to present (payments across all surfaces, mobile Pay tab, daemon payment RPC, audit tooling) with the honesty caveats intact; architecture section now covers `payments.rs` and the mobile payments tab. DEPLOY.md gained the hard-won "debug runs need the Vite server" guidance (the silent no-daemon failure mode) plus the two audit scripts. MEMORY.md recorded the payments architecture, the plan/apply Send-safety pattern, the daemon envelope/FIFO-correlation notes, and the innerText-vs-scroll-clip measurement gotcha. No code changes.
 - 1.20.8:

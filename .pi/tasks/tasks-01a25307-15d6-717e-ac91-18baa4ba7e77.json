@@ -1,5 +1,5 @@
 {
-  "nextId": 17,
+  "nextId": 18,
   "tasks": [
     {
       "id": "1",
@@ -192,6 +192,18 @@
       "blockedBy": [],
       "createdAt": 1796725096789,
       "updatedAt": 1796725552592
+    },
+    {
+      "id": "17",
+      "subject": "Mobile amount-parser unit tests + extraction (v1.20.10)",
+      "description": "v1.20.10: extract parseAmountToBase/formatBase from omnicore-mobile/src/screens/PaymentsScreen.tsx into src/lib/amounts.ts (pure, no React), import it back into the screen, and add zero-dependency unit tests (node:test + Node 24 type stripping) covering integer-only parsing, all rejection cases (empty/zero/negative/non-numeric/over-precision/unsafe-range), formatBase honesty guard, and parity vectors identical to the Rust test_parse_amount_to_base cases so drift between the desktop and mobile money code is caught on either side. Wire into the gate (omnicore.ps1 test). Docs + version 1.20.10 + push.",
+      "status": "in_progress",
+      "activeForm": "Testing mobile amount parsing",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796731200837,
+      "updatedAt": 1796731277512
     }
   ]
 }
