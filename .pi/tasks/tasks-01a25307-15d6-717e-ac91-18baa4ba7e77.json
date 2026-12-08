@@ -101,13 +101,13 @@
       "id": "9",
       "subject": "Gap analysis, docs governance, version bump, commit + push",
       "description": "Section 3 re-analysis: hunt unblocked TODO items (no user credentials needed), fragile logic, UI gaps. Section 4: refresh IDEAS.md with aggressive ideas, verify VISION/DEPLOY/MANUAL match reality. Version bump + CHANGELOG + HANDOFF + commit/push per governance.",
-      "status": "pending",
+      "status": "in_progress",
       "activeForm": "Doing gap analysis and docs sync",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1796701724404,
-      "updatedAt": 1796701724404
+      "updatedAt": 1796727572034
     },
     {
       "id": "10",
@@ -185,13 +185,13 @@
       "id": "16",
       "subject": "CDP sweep of v1.20.8 payments UI (audit Phase 2-3)",
       "description": "Exhaustive-testing phase on the live v1.20.8 app via WebView2 CDP :9223: enable Runtime/Log/Network telemetry, exercise the new payments surfaces (Payments & wallets panel render, Pay/Request form validation + happy path with [QA-AUDIT-TEST] payloads, Check confirmations button, notice rendering), capture console errors/failed requests verbatim, verify no fabricated balances anywhere. Report findings; fix anything broken; commit + push.",
-      "status": "in_progress",
+      "status": "completed",
       "activeForm": "Sweeping v1.20.8 UI via CDP",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1796725096789,
-      "updatedAt": 1796725117180
+      "updatedAt": 1796725552592
     }
   ]
 }

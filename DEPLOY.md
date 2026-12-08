@@ -19,6 +19,22 @@ cd omnicore-ui/ui && npm install && npm run build
 cargo build --workspace
 ```
 
+### Debug runs need the Vite server (learned v1.20.8)
+The debug binary loads `devUrl: http://localhost:1420` — it does NOT embed
+the built UI. If nothing is serving port 1420, the window renders an
+`ERR_CONNECTION_REFUSED` page, `init_engine` never runs, and the daemon
+never binds `:18765` (silent failure!). Always start the frontend first:
+
+```powershell
+.\scripts\omnicore.ps1 dev     # Vite preview on :1420 (serves ui/dist)
+.\scripts\omnicore.ps1 run     # then the desktop app
+```
+A release build (`omnicore.ps1 bundle desktop`) embeds `ui/dist` and needs
+no Vite. Audit tooling: `node scripts/daemon-smoke.mjs` (daemon RPC
+honesty assertions) and `node scripts/cdp-sweep.mjs` (UI sweep via WebView2
+CDP; launch the app with
+`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9223`).
+
 ## Payments configuration (Monero + bobcoin)
 Payments work out of the box against local defaults and fail honestly when
 backends are absent (every error is surfaced verbatim in the UI/daemon —

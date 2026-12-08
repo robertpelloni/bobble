@@ -305,3 +305,14 @@ Coordinator identity: **[pi coding agent in C:/Users/hyper/workspace/bobble on t
 ### v1.20.8 CDP UI sweep (audit Phase 2-3) — PASS
 `scripts/cdp-sweep.mjs` (new, repeatable) drove the live app via WebView2 CDP :9223: zero console errors/warnings/exceptions, zero network failures. Verified through REAL clicks: composer Pay/Request form (empty-amount → "Enter a payment amount first."), request happy path ("Payment request recorded: 0.25 MONERO from Alice Montgomery — \"[QA-AUDIT-TEST] cdp-sweep.mjs\"."), Check confirmations ("no sent payments awaiting confirmation." — correct, only `sent` rows poll). Wallet panel + tooltip copy present in DOM.
 **Measurement artifact, NOT a bug (don't chase it):** `document.body.innerText` omits text clipped inside overflow scrollers in this Chromium build — the bottom-band sections (Security & privacy / Payments & wallets / Engine & system) looked "missing" until a paint check (`getBoundingClientRect` + `elementFromPoint`) proved they render fine and are reachable by ordinary scrolling. Trust rects + hit-testing over innerText for scroll-clipped regions. Two `[QA-AUDIT-TEST]` rows (smoke id 1-2 + sweep request) remain in the dev ledger, labeled.
+
+## Session 2026-12-08 (v1.20.9) — [pi coding agent in C:\Users\hyper\workspace\bobble] — Docs governance sync
+
+**Shipped:** documentation caught up to reality (no code changes; resolves parked docs-governance task).
+
+- README: status line rewritten from the stale "v1.20.2 / 2026-11-17" to v1.20.9 / 2026-12-08 covering the payments arc (v1.20.5–1.20.8) + audit tooling; architecture bullets now include payments.rs (with the bobcoin experimental caveat), the desktop Payments surfaces, and the mobile Pay tab. Honesty caveats (no live delivery proven) preserved verbatim — do not let future status edits soften them.
+- DEPLOY.md: added "Debug runs need the Vite server" (the silent no-daemon failure mode: debug exe → devUrl :1420 → error page → init_engine never runs → :18765 never binds) and the two audit scripts (daemon-smoke.mjs, cdp-sweep.mjs incl. the WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS recipe).
+- MEMORY.md: four durable observations appended (payments architecture + honesty contract; plan/apply Send-safety pattern + the tokio-lock lint false positive; daemon envelope + FIFO correlation + listener-bind dependency; innerText-vs-scroll-clip gotcha).
+- MANUAL.md version header synced to v1.20.9. Version bumped across the 7 standard files + Cargo.lock. Full gate re-run green.
+
+**Successor note:** README/MANUAL/DEPLOY are now accurate as of 1.20.9 — future feature work must mirror itself into all three in the same commit (the v1.20.2-era drift took a dedicated cleanup cycle; don't repeat it).
