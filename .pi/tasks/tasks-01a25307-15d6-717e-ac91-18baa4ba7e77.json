@@ -1,5 +1,5 @@
 {
-  "nextId": 6,
+  "nextId": 10,
   "tasks": [
     {
       "id": "1",
@@ -40,26 +40,74 @@
     {
       "id": "4",
       "subject": "Coordination with Muse.ai side chat (multi-model consensus)",
-      "description": "If a bobble-relevant Muse.ai tab exists on Edge CDP 9222, dispatch structured audit/consensus task; poll for completion; follow up on gaps; record verbatim findings. If no relevant tab exists, document that and keep HANDOFF.md as coordination surface.",
+      "description": "Dispatch DONE (bobble main thread f49f1da3, browser sweep started). Collection BLOCKED: muse.ai session dropped to OTP login wall mid-run. User must log back into muse.ai, then read bobble main thread + \"Audit Bobble OmniCore\" side chat for the multi-model consensus report.",
       "status": "in_progress",
       "activeForm": "Coordinating with Muse.ai",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1796691480988,
-      "updatedAt": 1796700345475
+      "updatedAt": 1796701585399
     },
     {
       "id": "5",
       "subject": "Docs, roadmap/TODO refresh, version bump, commit + push",
       "description": "Update ROADMAP.md, TODO.md, CHANGELOG.md, HANDOFF.md, MEMORY.md with session findings; bump VERSION.md and all version references; atomic commits with version in message; final push.",
-      "status": "pending",
+      "status": "completed",
       "activeForm": "Updating docs and versioning",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1796691480999,
-      "updatedAt": 1796691480999
+      "updatedAt": 1796701585178
+    },
+    {
+      "id": "6",
+      "subject": "Repo sync: merge new Dependabot branches (cargo + mobile npm)",
+      "description": "Interrogate origin/dependabot/cargo/cargo-1cadb97a2a and origin/dependabot/npm_and_yarn/omnicore-mobile/npm_and_yarn-c6a5d90bc6. Merge into main if they contain useful, safe dependency updates (run full test gate after); otherwise document why rejected. Then catch up any behind branches.",
+      "status": "in_progress",
+      "activeForm": "Reconciling new Dependabot branches",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796701723817,
+      "updatedAt": 1796701867848
+    },
+    {
+      "id": "7",
+      "subject": "Collect Muse.ai audit + consensus report (was login-blocked)",
+      "description": "Check if muse.ai session is logged back in (was OTP-walled last cycle). If yes: read bobble main thread f49f1da3 + \"Audit Bobble OmniCore\" side chat, collect the multi-model consensus report verbatim, follow up if vague, and act on agreed next steps.",
+      "status": "pending",
+      "activeForm": "Collecting Muse.ai consensus report",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796701724015,
+      "updatedAt": 1796701724015
+    },
+    {
+      "id": "8",
+      "subject": "Process hardening: repeatable smoke-audit script + launcher action",
+      "description": "Codify the E2E audit checks from v1.20.4 into a repeatable scripts/e2e-audit.mjs: daemon JSON-RPC envelope probe (GetStatus/SubscribeEvents/SendMessage/SyncFederation with honest-502 expectation), Vite UI reachability, version consistency across the 7 version files. Wire into omnicore.ps1/omnicore.sh as an 'audit' action. Process hardening per the directive.",
+      "status": "pending",
+      "activeForm": "Building repeatable E2E smoke-audit script",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796701724210,
+      "updatedAt": 1796701724210
+    },
+    {
+      "id": "9",
+      "subject": "Gap analysis, docs governance, version bump, commit + push",
+      "description": "Section 3 re-analysis: hunt unblocked TODO items (no user credentials needed), fragile logic, UI gaps. Section 4: refresh IDEAS.md with aggressive ideas, verify VISION/DEPLOY/MANUAL match reality. Version bump + CHANGELOG + HANDOFF + commit/push per governance.",
+      "status": "pending",
+      "activeForm": "Doing gap analysis and docs sync",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796701724404,
+      "updatedAt": 1796701724404
     }
   ]
 }
