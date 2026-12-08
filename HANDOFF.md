@@ -350,3 +350,13 @@ Coordinator identity: **[pi coding agent in C:/Users/hyper/workspace/bobble on t
 **Rig + gotchas (full runbook in DEPLOY.md "Live Payment Rig"):** official Monero v0.18.4.0 suite in workspace/tools/monero; monerod `--regtest` binds RPC on 18081 (NOT 28081); wallet-rpc needs `--allow-mismatched-daemon-version` (upstream #8600) and has no `--generate-new-wallet` (use `create_wallet` RPC); sends need >=17 mature outputs for ring size 16; `OMNICORE_MONERO_WALLET_RPC` needs the `/json_rpc` path; envelope gotcha: unit variants take NO payload key. Repeatable proof: `scripts/daemon-smoke.mjs` + `scripts/daemon-send.mjs [--check]`.
 
 **Still blocked on the user (unchanged):** Matrix credentials (Milestone 8), a staged mainnet wallet (mainnet payment proof), GitHub Actions billing, muse.ai re-login + Edge CDP flag.
+
+## Session 2026-12-08 (post-v1.20.12 ops cycle) — Portfolio map + standing decisions for successors
+
+**Portfolio scan of the parent workspace (16+ repos), report-only — NOTHING was modified in these trees:** bobsaver_fix (163 dirty files), HyperNexus2old-slim (55), HyperNexus2old-rewritten (19), freellm (19), antigravity-autopilot (4), bobsgameonlinejava_fix (8), claude-mem (1), hax (2); clean: AngelAgent, bobmani, bobzilla, dance, element-web, bobsgameonlinejava (frozen port source).
+
+**STANDING DECISION (do not reverse without the user):** these dirty trees are NOT to be mass-reconciled or merged blind. The workspace AGENTS.md "Protocol Sync Guardrail" (added after two repo wipes: ddc #277, Simply-Love-SM5 #336) applies — any future reconciliation must be per-project, with tree-health checks before/after every merge, and only with the user's go-ahead naming the project and scope. The user has been asked (2026-12-08 cycle report) for an order of operations; no answer yet.
+
+**Ops state of the local rig:** monerod --regtest + 2 wallet-rpc + omnicore-ui throttled to BelowNormal priority; logs clean; the app's fallback cascade is behaving as designed (honest per-bridge errors, no fake delivery). Rig is re-runnable per the DEPLOY.md "Live Payment Rig" runbook.
+
+**bobble remaining work is input-bound only:** Matrix credentials (M8), staged mainnet wallet (mainnet payment proof), GitHub Actions billing (CI), muse.ai re-login + Edge CDP flag (task #7).
