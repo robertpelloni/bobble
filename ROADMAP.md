@@ -110,8 +110,8 @@ Major, long-term structural milestones and structural plans.
 - [x] Daemon JSON-RPC `GetWalletStatus` / `SendPayment` with honest 503/400 errors.
 - [ ] First REAL payment proof against a live monero-wallet-rpc (staged wallet + second address) — the payments equivalent of Milestone 8. Needs user: a wallet-rpc instance.
 - [x] Confirmation polling: observe XMR txs via `get_transfers` and bobcoin lattice blocks via `/blocks`, advancing ledger rows Requested→Sent→Confirmed automatically (v1.20.6; UI: “Check confirmations” button + activity feed).
-- [ ] Mobile payments UI (Settings + thread actions over the daemon payment RPC).
-- [ ] Daemon-side ledger persistence (today daemon sends are direct wallet handoffs; ledger lives in the desktop commands).
+- [x] Mobile payments UI (v1.20.7): `💸 Pay` tab in omnicore-mobile — wallet status, send/request forms, shared ledger view, Check confirmations — over daemon RPC `GetWalletStatus`/`SendPayment`/`GetPayments`/`CreatePaymentRequest`/`CheckPaymentConfirmations`.
+- [x] Daemon-side ledger persistence (v1.20.7): `set_ledger` shares the SQLCipher `payment_requests` table with the daemon RPCs; desktop and mobile see the same rows.
 
 ## Milestone 8: First Live Bridge (Open — the actual product)
 - [ ] Matrix bridge: real login (access token), sync, join room, send + receive against a real homeserver, proven end-to-end with a second account.

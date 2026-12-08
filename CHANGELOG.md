@@ -2,6 +2,12 @@
 
 Document every adjustment. Track a single, global version string/date/build number sourced from a single text file (like VERSION.md) rather than hardcoding it into application logic.
 
+- 1.20.7:
+  - Mobile payments (2026-12-07): the `💸 Pay` tab in omnicore-mobile is a full payments surface over the daemon RPC — live wallet status rows (XMR/BOB, verbatim errors), send + request forms, and the shared payment ledger with a **Check confirmations** action. Same honesty contract as desktop: offline daemon says offline, unattached wallets fail with their setup hint, nothing fabricated.
+  - Daemon ledger RPC: `WebSocketServer::set_ledger` shares the embedder's SQLCipher `payment_requests` table with `GetPayments` / `CreatePaymentRequest` / `CheckPaymentConfirmations` RPCs (503 when unattached, 400 validation before any write). The confirmation check uses the same plan/apply Send-safety split as the desktop command — std Mutex guards never cross `.await`.
+  - Mobile daemon client grew real request/response correlation (FIFO pending queue, timeout-safe, verbatim daemon error reasons) — previously fire-and-forget only. Five payment RPC wrappers.
+  - `parseAmountToBase` (mobile) mirrors the desktop's integer-only amount parsing (digit strings + BigInt, no f64) with the same specific rejections, plus an honest ceiling refusal for amounts beyond JS's exact-integer wire range.
+  - Verified: 160 engine tests (3 new daemon RPC honesty tests) + 24 desktop tests green, mobile tsc clean, frontend build green.
 - 1.20.6:
   - Payment confirmation polling (2026-12-07): ledger rows now advance `Sent → Confirmed` automatically against real chain data. New `WalletClient::observe_tx` on all four wallet implementations: Monero via `get_transfers` (out/pending/pool buckets, 10-block confirmation depth), bobcoin via the lattice `/blocks` chain (present = final; bobcoin has no reorg depth), mocks settle immediately, unconfigured wallets fail with their setup hint.
   - Pure, unit-tested classifiers (`classify_monero_transfers`, `bobcoin_observe_blocks`) extracted so observation logic is verifiable without a backend. Honesty contract preserved: a txid the backend cannot see reports `NotFound` — never guessed confirmed.

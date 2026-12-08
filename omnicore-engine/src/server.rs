@@ -45,6 +45,25 @@ pub enum DaemonRequest {
         to: String,
         memo: Option<String>,
     },
+    /// List ledger rows (newest first). `thread_id = null` lists all —
+    /// the mobile Payments surface uses this view.
+    GetPayments {
+        thread_id: Option<i64>,
+    },
+    /// Record a payment REQUEST (asking `counterparty` to pay us). No
+    /// wallet interaction; the row lands in the shared ledger with status
+    /// `requested`, exactly like the desktop command.
+    CreatePaymentRequest {
+        thread_id: Option<i64>,
+        counterparty: String,
+        asset: String,
+        amount_base: u64,
+        memo: Option<String>,
+    },
+    /// Confirmation polling over the shared ledger: advance `sent` rows to
+    /// `confirmed` via the attached PaymentManager's wallet backends.
+    /// details: the per-row summary lines (verbatim honesty).
+    CheckPaymentConfirmations,
 }
 
 /// Outgoing response payload from engine to client.
@@ -93,6 +112,12 @@ pub struct WebSocketServer {
     // Ledger persistence lives in the embedder (desktop payment commands);
     // daemon sends are direct wallet handoffs returning the txid.
     payments: Option<Arc<crate::payments::PaymentManager>>,
+    // Optional shared ledger so GetPayments / CreatePaymentRequest RPCs
+    // see the SAME SQLCipher database the embedder writes to (mobile
+    // clients read the desktop's payment ledger through this). Shared via
+    // Arc<Mutex<...>> because rusqlite's Connection is Send + !Sync; RPC
+    // handlers must scope the lock and never hold it across `.await`.
+    ledger: Option<Arc<std::sync::Mutex<Option<crate::db::Database>>>>,
 }
 
 impl std::fmt::Debug for WebSocketServer {
@@ -104,6 +129,7 @@ impl std::fmt::Debug for WebSocketServer {
             .field("is_running", &self.is_running)
             .field("router_attached", &self.router.is_some())
             .field("payments_attached", &self.payments.is_some())
+            .field("ledger_attached", &self.ledger.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -118,6 +144,7 @@ impl WebSocketServer {
             senders: Arc::new(RwLock::new(HashMap::new())),
             router: None,
             payments: None,
+            ledger: None,
         }
     }
 
@@ -129,6 +156,13 @@ impl WebSocketServer {
     /// Attaches a PaymentManager so payment RPCs hit real wallet backends.
     pub fn set_payments(&mut self, payments: Arc<crate::payments::PaymentManager>) {
         self.payments = Some(payments);
+    }
+
+    /// Attaches the embedder's shared SQLCipher ledger so ledger RPCs
+    /// (GetPayments / CreatePaymentRequest) read and write the same rows
+    /// as the desktop payment commands.
+    pub fn set_ledger(&mut self, ledger: Arc<std::sync::Mutex<Option<crate::db::Database>>>) {
+        self.ledger = Some(ledger);
     }
 
     pub fn url(&self) -> String {
@@ -388,6 +422,13 @@ impl WebSocketServer {
             DaemonRequest::SendPayment { asset, amount_base, to, memo } => {
                 self.send_payment_response(asset, amount_base, to, memo).await
             }
+            // Ledger: shared with the embedder's SQLCipher database. 503
+            // when no ledger is attached — the daemon never invents rows.
+            DaemonRequest::GetPayments { thread_id } => self.get_payments_response(thread_id),
+            DaemonRequest::CreatePaymentRequest { thread_id, counterparty, asset, amount_base, memo } => {
+                self.create_payment_request_response(thread_id, &counterparty, &asset, amount_base, memo.as_deref())
+            }
+            DaemonRequest::CheckPaymentConfirmations => self.check_payment_confirmations_response().await,
         };
 
         serde_json::to_string(&response)
@@ -479,6 +520,157 @@ impl WebSocketServer {
                 code: 502,
                 reason: format!("Payment failed: {e}"),
             },
+        }
+    }
+
+    /// GetPayments response: ledger rows from the embedder's database.
+    /// Sync + lock-scoped (no awaits) because the std Mutex guard is !Send.
+    fn get_payments_response(&self, thread_id: Option<i64>) -> DaemonResponse {
+        let Some(ledger) = &self.ledger else {
+            return DaemonResponse::Error {
+                code: 503,
+                reason: "ledger not attached to this daemon (set_ledger was never called)".to_string(),
+            };
+        };
+        let rows = {
+            let guard = ledger.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(db) = guard.as_ref() else {
+                return DaemonResponse::Error {
+                    code: 503,
+                    reason: "ledger attached but the database is not open yet (init_engine has not run)".to_string(),
+                };
+            };
+            match db.list_payments(thread_id) {
+                Ok(rows) => rows,
+                Err(e) => {
+                    return DaemonResponse::Error {
+                        code: 500,
+                        reason: format!("ledger read failed: {e}"),
+                    };
+                }
+            }
+        };
+        DaemonResponse::Ok {
+            message: format!("{} payment row(s)", rows.len()),
+            details: Some(serde_json::json!(rows)),
+        }
+    }
+
+    /// CreatePaymentRequest response: write a `requested` row to the
+    /// shared ledger. Same strict machine API as SendPayment (base units,
+    /// db-str asset names) — display parsing stays client-side.
+    fn create_payment_request_response(
+        &self,
+        thread_id: Option<i64>,
+        counterparty: &str,
+        asset: &str,
+        amount_base: u64,
+        memo: Option<&str>,
+    ) -> DaemonResponse {
+        use crate::payments::{Asset, PaymentStatus};
+        let Some(ledger) = &self.ledger else {
+            return DaemonResponse::Error {
+                code: 503,
+                reason: "ledger not attached to this daemon (set_ledger was never called)".to_string(),
+            };
+        };
+        let Some(asset) = Asset::from_db_str(&asset.to_ascii_lowercase()) else {
+            return DaemonResponse::Error {
+                code: 400,
+                reason: format!("unknown asset '{asset}' (expected monero|bobcoin)"),
+            };
+        };
+        if amount_base == 0 {
+            return DaemonResponse::Error {
+                code: 400,
+                reason: "amount_base must be greater than zero".to_string(),
+            };
+        }
+        if counterparty.trim().is_empty() {
+            return DaemonResponse::Error {
+                code: 400,
+                reason: "counterparty must not be empty".to_string(),
+            };
+        }
+        let id = {
+            let guard = ledger.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(db) = guard.as_ref() else {
+                return DaemonResponse::Error {
+                    code: 503,
+                    reason: "ledger attached but the database is not open yet (init_engine has not run)".to_string(),
+                };
+            };
+            match db.insert_payment(thread_id, counterparty, asset, amount_base, memo, &PaymentStatus::Requested, None) {
+                Ok(id) => id,
+                Err(e) => {
+                    return DaemonResponse::Error {
+                        code: 500,
+                        reason: format!("ledger write failed: {e}"),
+                    };
+                }
+            }
+        };
+        DaemonResponse::Ok {
+            message: "Payment request recorded".to_string(),
+            details: Some(serde_json::json!({ "id": id, "status": "requested" })),
+        }
+    }
+
+    /// CheckPaymentConfirmations: plan/apply split keeps the std Mutex
+    /// guards off the await path (same Send-safety shape as the desktop
+    /// command). Requires BOTH payments and ledger attachments — a wallet
+    /// without its ledger (or vice versa) is an honest 503.
+    async fn check_payment_confirmations_response(&self) -> DaemonResponse {
+        let (Some(payments), Some(ledger)) = (&self.payments, &self.ledger) else {
+            return DaemonResponse::Error {
+                code: 503,
+                reason: "payments and ledger must both be attached (set_payments + set_ledger)".to_string(),
+            };
+        };
+        // Phase 1 (scoped lock): snapshot sent rows.
+        let rows = {
+            let guard = ledger.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(db) = guard.as_ref() else {
+                return DaemonResponse::Error {
+                    code: 503,
+                    reason: "ledger attached but the database is not open yet (init_engine has not run)".to_string(),
+                };
+            };
+            match db.list_payments(None) {
+                Ok(rows) => rows,
+                Err(e) => {
+                    return DaemonResponse::Error {
+                        code: 500,
+                        reason: format!("ledger read failed: {e}"),
+                    };
+                }
+            }
+        };
+        // Phase 2 (no locks): observe each txid via the wallet backends.
+        let (updates, notes) = payments.plan_advances(&rows).await;
+        // Phase 3 (scoped lock): persist the promotions.
+        {
+            let guard = ledger.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(db) = guard.as_ref() else {
+                return DaemonResponse::Error {
+                    code: 503,
+                    reason: "ledger detached between check phases".to_string(),
+                };
+            };
+            if let Err(e) = payments.apply_advances(db, &updates) {
+                return DaemonResponse::Error {
+                    code: 500,
+                    reason: format!("ledger update failed: {e}"),
+                };
+            }
+        }
+        DaemonResponse::Ok {
+            message: format!("checked {} row(s)", rows.len()),
+            details: Some(serde_json::json!({
+                "checked": rows.len(),
+                "promoted": updates.len(),
+                "notes": notes,
+            })),
         }
     }
 }
@@ -723,5 +915,110 @@ mod tests {
             .await
             .unwrap();
         assert!(res.contains("unknown asset"), "unknown asset rejected: {res}");
+    }
+
+    // Ledger RPC honesty contract: 503 without an attached ledger (the
+    // daemon never invents rows), validation before writes, round-trip
+    // through the shared database.
+    #[tokio::test]
+    async fn test_ledger_rpc_without_ledger_errors_503() {
+        let server = WebSocketServer::new("127.0.0.1", 18765);
+        let res = server
+            .handle_raw_request("s1", r#"{"type":"GetPayments","payload":{"thread_id":null}}"#)
+            .await
+            .unwrap();
+        assert!(res.contains("503"), "expected 503 without ledger: {res}");
+        let res = server
+            .handle_raw_request(
+                "s1",
+                r#"{"type":"CreatePaymentRequest","payload":{"thread_id":null,"counterparty":"Alice","asset":"monero","amount_base":500000000000,"memo":null}}"#,
+            )
+            .await
+            .unwrap();
+        assert!(res.contains("503"), "expected 503 without ledger: {res}");
+    }
+
+    #[tokio::test]
+    async fn test_ledger_rpc_round_trips_through_shared_db() {
+        let db = crate::db::Database::init("test_daemon_ledger.db", "test-key").unwrap();
+        let mut server = WebSocketServer::new("127.0.0.1", 18765);
+        server.set_ledger(Arc::new(std::sync::Mutex::new(Some(db))));
+
+        // Create a request row through the RPC.
+        let res = server
+            .handle_raw_request(
+                "s1",
+                r#"{"type":"CreatePaymentRequest","payload":{"thread_id":null,"counterparty":"Alice","asset":"monero","amount_base":500000000000,"memo":"QA-AUDIT-TEST"}}"#,
+            )
+            .await
+            .unwrap();
+        assert!(res.contains("Payment request recorded"), "request recorded: {res}");
+        assert!(res.contains("\"status\":\"requested\""), "honest initial status: {res}");
+
+        // The row is visible via GetPayments.
+        let res = server
+            .handle_raw_request("s1", r#"{"type":"GetPayments","payload":{"thread_id":null}}"#)
+            .await
+            .unwrap();
+        assert!(res.contains("Alice") && res.contains("QA-AUDIT-TEST"), "row listed: {res}");
+
+        // Validation happens before any ledger write.
+        let res = server
+            .handle_raw_request(
+                "s1",
+                r#"{"type":"CreatePaymentRequest","payload":{"thread_id":null,"counterparty":"","asset":"monero","amount_base":5,"memo":null}}"#,
+            )
+            .await
+            .unwrap();
+        assert!(res.contains("400") && res.contains("counterparty"), "empty counterparty rejected: {res}");
+        let res = server
+            .handle_raw_request(
+                "s1",
+                r#"{"type":"CreatePaymentRequest","payload":{"thread_id":null,"counterparty":"Bob","asset":"dogecoin","amount_base":5,"memo":null}}"#,
+            )
+            .await
+            .unwrap();
+        assert!(res.contains("unknown asset"), "unknown asset rejected: {res}");
+    }
+
+    #[tokio::test]
+    async fn test_check_confirmations_rpc_honesty() {
+        use crate::payments::{MockWalletClient, PaymentManager};
+        // No attachments at all: 503.
+        let server = WebSocketServer::new("127.0.0.1", 18765);
+        let res = server
+            .handle_raw_request("s1", r#"{"type":"CheckPaymentConfirmations","payload":null}"#)
+            .await
+            .unwrap();
+        assert!(res.contains("503"), "expected 503 unattached: {res}");
+
+        // Payments + ledger + a sent row: the mock wallet settles it and
+        // the row is promoted — through the SAME shared database.
+        let db = crate::db::Database::init("test_daemon_confirm.db", "test-key").unwrap();
+        let id = db
+            .insert_payment(None, "Alice", crate::payments::Asset::Monero, 1_000_000_000_000, None, &crate::payments::PaymentStatus::Sent, Some("tx1"))
+            .unwrap();
+        let mut server = WebSocketServer::new("127.0.0.1", 18765);
+        let payments = Arc::new(PaymentManager::new(
+            Box::new(MockWalletClient::new(crate::payments::Asset::Monero)),
+            Box::new(MockWalletClient::new(crate::payments::Asset::Bobcoin)),
+        ));
+        server.set_payments(payments);
+        server.set_ledger(Arc::new(std::sync::Mutex::new(Some(db))));
+
+        let res = server
+            .handle_raw_request("s1", r#"{"type":"CheckPaymentConfirmations","payload":null}"#)
+            .await
+            .unwrap();
+        assert!(res.contains("promoted\":1") || res.contains("\"promoted\": 1"), "row promoted: {res}");
+        assert!(res.contains("confirmed"), "note reports the promotion: {res}");
+
+        // The promotion is visible via the ledger RPC on the same share.
+        let res = server
+            .handle_raw_request("s1", r#"{"type":"GetPayments","payload":{"thread_id":null}}"#)
+            .await
+            .unwrap();
+        assert!(res.contains("confirmed"), "status persisted: {res}");
+        let _ = id;
     }
 }

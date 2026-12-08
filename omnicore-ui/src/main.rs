@@ -236,7 +236,10 @@ pub mod state {
         // SQLCipher persistence: None until init_engine opens the DB file.
         // In-memory contacts/messages remain the UI cache; the DB is the
         // durable store restored on launch.
-        pub db: Mutex<Option<omnicore_engine::db::Database>>,
+        // Shared with the daemon (WebSocketServer::set_ledger) so ledger
+        // RPCs (GetPayments / CreatePaymentRequest) see the same rows —
+        // Arc because the server outlives any single command frame.
+        pub db: std::sync::Arc<Mutex<Option<omnicore_engine::db::Database>>>,
         pub activity: Mutex<Vec<ActivityEvent>>,
         // Group channels live in the real FederationManager (vector clocks,
         // members, event history), not a UI-local list.
@@ -429,7 +432,7 @@ pub mod state {
                 receipt_tracker: tokio::sync::Mutex::new(omnicore_engine::router::ReceiptTracker::new(30)),
                 daemon: tokio::sync::RwLock::new(omnicore_engine::server::WebSocketServer::new("127.0.0.1", 18765)),
                 daemon_listener_started: Mutex::new(false),
-                db: Mutex::new(None),
+                db: std::sync::Arc::new(Mutex::new(None)),
                 activity: Mutex::new(vec![
                     ActivityEvent { id: "evt_1".to_string(), kind: "DISPATCH_OK".to_string(), detail: "msg_1 routed to Alice Montgomery via Signal IPC (12 ms)".to_string(), timestamp: "10:43 AM".to_string() },
                     ActivityEvent { id: "evt_2".to_string(), kind: "MULTI_ROUTE".to_string(), detail: "msg_2 dual-path Signal primary, Matrix fallback armed".to_string(), timestamp: "10:43 AM".to_string() },
@@ -903,6 +906,9 @@ async fn init_engine(app: AppHandle, state: State<'_, AppState>) -> Result<Strin
             }
             Err(e) => push_activity(&state, "DB_PERSIST_ERROR", e),
         }
+        // Hand the shared ledger to the daemon so mobile/CLI clients can
+        // read the same payment rows through GetPayments / CreatePaymentRequest.
+        state.daemon.write().await.set_ledger(state.db.clone());
     }
     // Apply any federation snapshot restored from the DB.
     let pending_federation = { state.pending_federation.lock().unwrap().take() };

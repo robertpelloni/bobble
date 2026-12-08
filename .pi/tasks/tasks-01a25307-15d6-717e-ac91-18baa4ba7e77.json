@@ -1,5 +1,5 @@
 {
-  "nextId": 14,
+  "nextId": 15,
   "tasks": [
     {
       "id": "1",
@@ -149,13 +149,25 @@
       "id": "13",
       "subject": "Payment confirmation polling (engine + UI + tests)",
       "description": "v1.20.6 feature: advance payment ledger rows Requested→Sent→Confirmed automatically. Engine: PaymentManager/clients gain observation methods — Monero via monero-wallet-rpc get_transfers (find outgoing tx by amount/destination or hash), bobcoin via consensus /pending/:account + balance delta. Desktop: periodic refresh + \"Check confirmations\" action advancing rows with verbatim reasons. Tests with mock clients. Then docs + version bump + gate + push.",
-      "status": "in_progress",
+      "status": "completed",
       "activeForm": "Building payment confirmation polling",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1796710750157,
-      "updatedAt": 1796710790750
+      "updatedAt": 1796713494048
+    },
+    {
+      "id": "14",
+      "subject": "Daemon ledger RPC + mobile payments UI (v1.20.7)",
+      "description": "v1.20.7: Part A (engine) — attach the SQLCipher ledger to WebSocketServer (Arc<Mutex<Option<Database>>> via set_ledger, mirroring set_router/set_payments) and add daemon RPC methods GetPayments {thread_id} + CreatePaymentRequest {counterparty, asset, amount_base, memo} with honest 503 when unattached. Part B (mobile) — Payments surface in omnicore-mobile over the daemon client: wallet status rows, ledger list, send/request forms with the same integer-amount discipline and verbatim errors. Tests for RPC honesty; mobile tsc gate; docs + version 1.20.7 + push.",
+      "status": "in_progress",
+      "activeForm": "Building daemon ledger RPC + mobile payments UI",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796713573731,
+      "updatedAt": 1796713619898
     }
   ]
 }

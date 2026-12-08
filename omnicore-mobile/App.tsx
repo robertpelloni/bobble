@@ -3,9 +3,10 @@ import { View, Text, TouchableOpacity, StyleSheet, StatusBar } from 'react-nativ
 import { ConversationScreen } from './src/screens/ConversationScreen';
 import { BridgeDeckScreen } from './src/screens/BridgeDeckScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
+import { PaymentsScreen } from './src/screens/PaymentsScreen';
 
 export default function App() {
-  const [currentTab, setCurrentTab] = useState<'chat' | 'bridges' | 'settings'>('chat');
+  const [currentTab, setCurrentTab] = useState<'chat' | 'bridges' | 'pay' | 'settings'>('chat');
 
   return (
     <View style={styles.appContainer}>
@@ -15,6 +16,7 @@ export default function App() {
       <View style={styles.contentContainer}>
         {currentTab === 'chat' && <ConversationScreen />}
         {currentTab === 'bridges' && <BridgeDeckScreen />}
+        {currentTab === 'pay' && <PaymentsScreen />}
         {currentTab === 'settings' && <SettingsScreen />}
       </View>
       <View style={styles.bottomNav}>
@@ -32,6 +34,15 @@ export default function App() {
         >
           <Text style={[styles.navText, currentTab === 'bridges' && styles.navTextActive]}>
             🔌 Bridges
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.navButton, currentTab === 'pay' && styles.navButtonActive]}
+          onPress={() => setCurrentTab('pay')}
+          accessibilityLabel="Payments"
+        >
+          <Text style={[styles.navText, currentTab === 'pay' && styles.navTextActive]}>
+            💸 Pay
           </Text>
         </TouchableOpacity>
         <TouchableOpacity
