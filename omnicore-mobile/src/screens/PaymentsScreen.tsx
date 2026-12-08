@@ -78,6 +78,12 @@ interface PaymentRow {
 /** Base units -> display string, integer math only (no float division). */
 function formatBase(amountBase: number, asset: string): string {
   const decimals = ASSET_DECIMALS[(asset as AssetId) ?? 'monero'] ?? 12;
+  // Honesty guard: rows created by OTHER clients (desktop) can carry u64
+  // values beyond JS's exact-integer range; the JSON number arrives lossy,
+  // so rendering it would fabricate an amount. Say so instead.
+  if (!Number.isSafeInteger(amountBase)) {
+    return `> ${Number.MAX_SAFE_INTEGER} base units (not exactly representable on mobile — open the desktop app)`;
+  }
   const digits = String(Math.trunc(amountBase)).padStart(decimals + 1, '0');
   const whole = digits.slice(0, digits.length - decimals);
   const frac = digits.slice(digits.length - decimals).replace(/0+$/, '');
