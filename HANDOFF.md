@@ -328,3 +328,13 @@ Coordinator identity: **[pi coding agent in C:/Users/hyper/workspace/bobble on t
 - Gate: 160 engine + 24 desktop + 4 mobile amount tests green; mobile tsc clean; frontend build green.
 
 **Still blocked on the user (unchanged):** Matrix credentials (Milestone 8), monero-wallet-rpc + staged wallet (first real payment), GitHub Actions billing, muse.ai re-login + Edge `--remote-debugging-port=9222` (dual-agent audit; Edge currently runs WITHOUT the flag and I won't restart the user's browser unasked).
+
+## Session 2026-12-08 (v1.20.11) — [pi coding agent in C:\Users\hyper\workspace\bobble] — Desktop startup hardening (unwrap cleanup)
+
+**Shipped:** the 11 `Mutex::lock().unwrap()` sites in the desktop init/restore path (`omnicore-ui/src/main.rs` L525-620: contacts seeding, messages/routing/tor/bridges/attachments/federation restore, db hand-off) now recover from a poisoned lock via `unwrap_or_else(|e| e.into_inner())` instead of cascading a panic into a startup crash. Test-code unwraps (the bulk of the file's 153 sites) deliberately untouched — a test SHOULD panic.
+
+- Method: `cargo check` emits no unwrap warnings (clippy/lens-tier rule), so the flagged region was located by grep on the rule's line range and converted by a line-bounded PowerShell replace (only L524-620) — verified `Finished` clean in one pass.
+- Semantics note for successors: `PoisonError::into_inner()` returns the guard's data from a poisoned mutex. For these restore paths that's strictly better than crashing — the poisoned state means a prior holder panicked mid-write, and the DB restore paths already tolerate partial rows (per-row `?` propagation).
+- Gate: full `omnicore.ps1 test` green (160 engine + 24 desktop + 4 mobile amount tests).
+
+**Still blocked on the user (unchanged):** Matrix credentials (Milestone 8), monero-wallet-rpc + staged wallet (first real payment), GitHub Actions billing, muse.ai re-login + Edge `--remote-debugging-port=9222`. Tier-3 backlog is now essentially empty — the repo's remaining roadmap items all sit behind those four inputs.

@@ -2,6 +2,8 @@
 
 Document every adjustment. Track a single, global version string/date/build number sourced from a single text file (like VERSION.md) rather than hardcoding it into application logic.
 
+- 1.20.11:
+  - Desktop startup hardening (2026-12-08): the 11 `Mutex::lock().unwrap()` sites in the init/restore path (`omnicore-ui/src/main.rs` contacts/messages/routing/tor/bridges/attachments/federation/db seeding) now use `unwrap_or_else(|e| e.into_inner())` — a poisoned lock recovers its data instead of cascading a panic into a startup crash. Removes the flagged `rust-unwrap` findings in that region; test-code unwraps deliberately untouched. Full gate green (160 engine + 24 desktop + 4 mobile amount tests).
 - 1.20.10:
   - Mobile money-math under test (2026-12-08): `parseAmountToBase` / `formatBase` extracted from PaymentsScreen into `omnicore-mobile/src/lib/amounts.ts` (pure, React-free) with zero-dependency unit tests (`amounts.test.mjs`, node:test + Node type stripping — no framework added). The parse vectors are kept IDENTICAL to Rust's `test_parse_amount_to_base`, so desktop/mobile money-code drift now breaks one of the two suites. Covers integer-only parsing, every rejection message (empty/zero/negative/non-numeric/over-precision), the unsafe-range refusal, and the formatBase honesty guard for lossy u64 rows. Wired into `omnicore.ps1 test` so the gate runs it forever.
 - 1.20.9:

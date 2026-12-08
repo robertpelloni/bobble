@@ -534,7 +534,7 @@ fn init_database_at(state: &AppState, path: &std::path::Path, key: &str) -> Resu
     let summary;
     if existing.is_empty() {
         // Seed: persist the default contacts and adopt their DB row ids.
-        let defaults = state.contacts.lock().unwrap().clone();
+        let defaults = state.contacts.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut seeded = Vec::new();
         for c in defaults {
             let primary = omnicore_engine::models::ProtocolKind::from_str_name(&c.primary_protocol).unwrap_or(omnicore_engine::models::ProtocolKind::Signal);
@@ -542,7 +542,7 @@ fn init_database_at(state: &AppState, path: &std::path::Path, key: &str) -> Resu
             let row_id = db.insert_contact(&c.name, &c.unified_id, primary, &fallbacks).map_err(|e| e.to_string())?;
             seeded.push(ContactInfo { id: row_id, ..c });
         }
-        *state.contacts.lock().unwrap() = seeded;
+        *state.contacts.lock().unwrap_or_else(|e| e.into_inner()) = seeded;
         summary = "SQLCipher DB created and seeded with default contacts".to_string();
     } else {
         // Restore contacts and their conversation history.
@@ -565,21 +565,21 @@ fn init_database_at(state: &AppState, path: &std::path::Path, key: &str) -> Resu
             }
         }
         let msg_count = restored_messages.len();
-        *state.contacts.lock().unwrap() = infos;
+        *state.contacts.lock().unwrap_or_else(|e| e.into_inner()) = infos;
         if !restored_messages.is_empty() {
-            *state.messages.lock().unwrap() = restored_messages;
+            *state.messages.lock().unwrap_or_else(|e| e.into_inner()) = restored_messages;
         }
         summary = format!("SQLCipher DB restored {} contact(s), {} message(s)", existing.len(), msg_count);
     }
     // Restore persisted settings (routing profile, Tor, bridge toggles).
     if let Some(profile) = load_setting(&db, "routing_profile") {
-        *state.routing_profile.lock().unwrap() = profile;
+        *state.routing_profile.lock().unwrap_or_else(|e| e.into_inner()) = profile;
     }
     if let Some(tor) = load_setting(&db, "tor_enabled") {
-        *state.tor_enabled.lock().unwrap() = tor == "1";
+        *state.tor_enabled.lock().unwrap_or_else(|e| e.into_inner()) = tor == "1";
     }
     {
-        let mut bridges = state.bridges.lock().unwrap();
+        let mut bridges = state.bridges.lock().unwrap_or_else(|e| e.into_inner());
         for b in bridges.iter_mut() {
             if let Some(v) = load_setting(&db, &format!("bridge_connected:{}", b.protocol)) {
                 b.connected = v == "1";
@@ -595,7 +595,7 @@ fn init_database_at(state: &AppState, path: &std::path::Path, key: &str) -> Resu
             mime_type: a.mime_type, file_size_bytes: a.file_size_bytes, sha256_hash: a.sha256_hash,
         }).collect();
         if !infos.is_empty() {
-            *state.attachments.lock().unwrap() = infos;
+            *state.attachments.lock().unwrap_or_else(|e| e.into_inner()) = infos;
         }
     }
     // Stash any persisted federation snapshot; init_engine applies it to the
@@ -603,17 +603,17 @@ fn init_database_at(state: &AppState, path: &std::path::Path, key: &str) -> Resu
     if let Some(bytes) = db.get_key_material("settings", "desktop", "federation_channels").ok().flatten() {
         if let Ok(channels) = serde_json::from_slice::<Vec<omnicore_engine::federation::FederatedChannel>>(&bytes) {
             if !channels.is_empty() {
-                *state.pending_federation.lock().unwrap() = Some(channels);
+                *state.pending_federation.lock().unwrap_or_else(|e| e.into_inner()) = Some(channels);
             }
         }
     }
-    *state.db.lock().unwrap() = Some(db);
+    *state.db.lock().unwrap_or_else(|e| e.into_inner()) = Some(db);
     Ok(summary)
 }
 
 /// Queues a failed send in the offline outbox for backoff retry.
 async fn queue_failed_outgoing(state: &AppState, recipient: &str, content: &str, primary: &str, fallback: &str) {
-    let contact_id = state.contacts.lock().unwrap().iter().find(|c| c.name == recipient).map(|c| c.id).unwrap_or(0);
+    let contact_id = state.contacts.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|c| c.name == recipient).map(|c| c.id).unwrap_or(0);
     let payload = serde_json::json!({"recipient": recipient, "content": content, "primary": primary, "fallback": fallback});
     let candidates: Vec<omnicore_engine::models::ProtocolKind> = [primary, fallback].iter().filter_map(|p| omnicore_engine::models::ProtocolKind::from_str_name(p)).collect();
     let id = format!("outbox_{}_{}", recipient, now_epoch());

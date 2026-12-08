@@ -1,5 +1,5 @@
 {
-  "nextId": 18,
+  "nextId": 19,
   "tasks": [
     {
       "id": "1",
@@ -197,13 +197,25 @@
       "id": "17",
       "subject": "Mobile amount-parser unit tests + extraction (v1.20.10)",
       "description": "v1.20.10: extract parseAmountToBase/formatBase from omnicore-mobile/src/screens/PaymentsScreen.tsx into src/lib/amounts.ts (pure, no React), import it back into the screen, and add zero-dependency unit tests (node:test + Node 24 type stripping) covering integer-only parsing, all rejection cases (empty/zero/negative/non-numeric/over-precision/unsafe-range), formatBase honesty guard, and parity vectors identical to the Rust test_parse_amount_to_base cases so drift between the desktop and mobile money code is caught on either side. Wire into the gate (omnicore.ps1 test). Docs + version 1.20.10 + push.",
-      "status": "in_progress",
+      "status": "completed",
       "activeForm": "Testing mobile amount parsing",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1796731200837,
-      "updatedAt": 1796731277512
+      "updatedAt": 1796731960235
+    },
+    {
+      "id": "18",
+      "subject": "Dev-path unwrap cleanup in desktop main.rs (v1.20.11)",
+      "description": "v1.20.11: eliminate the 10 rust-unwrap warnings in omnicore-ui/src/main.rs (around L534-607) — replace panicking unwraps with graceful error propagation/logging in the desktop shell so a bad DB row or poisoned mutex can't crash the UI. Scope: only the warned call sites (no style churn elsewhere). Verify: cargo check shows zero rust-unwrap findings there, full gate green, then docs + version 1.20.11 + push.",
+      "status": "in_progress",
+      "activeForm": "Removing dev-path unwraps in main.rs",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796734779684,
+      "updatedAt": 1796734976403
     }
   ]
 }
