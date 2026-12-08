@@ -135,6 +135,26 @@ impl Database {
             [],
         )?;
 
+        // 8. Payment ledger (Monero / bobcoin). Text status keeps the
+        // failure reason verbatim ('failed|<reason>') so the UI can show
+        // exactly what happened instead of a generic error.
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS payment_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                thread_id INTEGER,
+                counterparty TEXT NOT NULL,
+                asset TEXT NOT NULL,
+                amount_base INTEGER NOT NULL,
+                memo TEXT,
+                status TEXT NOT NULL DEFAULT 'requested',
+                txid TEXT,
+                created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+                updated_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+                FOREIGN KEY(thread_id) REFERENCES threads(id) ON DELETE SET NULL
+            )",
+            [],
+        )?;
+
         // Indices for high-throughput queries
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_messages_contact ON messages(contact_id, timestamp)",
@@ -451,6 +471,86 @@ impl Database {
         } else {
             Ok(None)
         }
+    }
+
+    /// Insert a payment ledger row. `status` is stored via
+    /// `PaymentStatus::to_db` so failure reasons survive persistence.
+    pub fn insert_payment(
+        &self,
+        thread_id: Option<i64>,
+        counterparty: &str,
+        asset: crate::payments::Asset,
+        amount_base: u64,
+        memo: Option<&str>,
+        status: &crate::payments::PaymentStatus,
+        txid: Option<&str>,
+    ) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO payment_requests (thread_id, counterparty, asset, amount_base, memo, status, txid)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                thread_id,
+                counterparty,
+                asset.as_db_str(),
+                amount_base as i64,
+                memo,
+                status.to_db(),
+                txid,
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Update a payment's status and (optionally) its txid. Keeps
+    /// `updated_at` fresh for ordering in the UI.
+    pub fn update_payment_status(
+        &self,
+        id: i64,
+        status: &crate::payments::PaymentStatus,
+        txid: Option<&str>,
+    ) -> Result<()> {
+        self.conn.execute(
+            "UPDATE payment_requests SET status = ?1, txid = COALESCE(?2, txid), updated_at = strftime('%s', 'now') WHERE id = ?3",
+            params![status.to_db(), txid, id],
+        )?;
+        Ok(())
+    }
+
+    /// List payments, newest first. `thread_id = None` lists everything.
+    pub fn list_payments(&self, thread_id: Option<i64>) -> Result<Vec<crate::payments::PaymentRecord>> {
+        use crate::payments::{PaymentRecord, PaymentStatus};
+        let mut stmt = self.conn.prepare(
+            "SELECT id, thread_id, counterparty, asset, amount_base, memo, status, txid, created_at, updated_at
+             FROM payment_requests
+             WHERE (?1 IS NULL OR thread_id = ?1)
+             ORDER BY id DESC",
+        )?;
+        let rows = stmt.query_map(params![thread_id], |row| {
+            Ok(PaymentRecord {
+                id: row.get(0)?,
+                thread_id: row.get(1)?,
+                counterparty: row.get(2)?,
+                asset: crate::payments::Asset::from_db_str(&row.get::<_, String>(3)?).ok_or_else(|| {
+                    // Unknown asset text is rejected, never silently mapped
+                    // onto a different asset.
+                    rusqlite::Error::InvalidParameterName(format!(
+                        "unknown asset in payment_requests row {}",
+                        row.get::<_, i64>(0).unwrap_or(-1)
+                    ))
+                })?,
+                amount_base: row.get::<_, i64>(4)? as u64,
+                memo: row.get(5)?,
+                status: PaymentStatus::from_db(&row.get::<_, String>(6)?),
+                txid: row.get(7)?,
+                created_at: row.get(8)?,
+                updated_at: row.get(9)?,
+            })
+        })?;
+        let mut payments = Vec::new();
+        for r in rows {
+            payments.push(r?);
+        }
+        Ok(payments)
     }
 }
 

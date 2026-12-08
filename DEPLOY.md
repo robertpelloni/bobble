@@ -19,6 +19,23 @@ cd omnicore-ui/ui && npm install && npm run build
 cargo build --workspace
 ```
 
+## Payments configuration (Monero + bobcoin)
+Payments work out of the box against local defaults and fail honestly when
+backends are absent (every error is surfaced verbatim in the UI/daemon —
+nothing is simulated in production). Optional environment variables:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `OMNICORE_MONERO_WALLET_RPC` | `http://127.0.0.1:18083/json_rpc` | monero-wallet-rpc JSON-RPC endpoint. OmniCore never holds Monero keys — run your own wallet-rpc (`monero-wallet-rpc --wallet-file ... --rpc-bind-port 18083`). |
+| `OMNICORE_BOBCOIN_ENDPOINT` | `http://127.0.0.1:3000` | bobcoin-consensus node base URL (`node server.js` in bobcoin/bobcoin-consensus). EXPERIMENTAL: no live chain, no economic value. |
+| `OMNICORE_BOBCOIN_MNEMONIC` | *(unset)* | Bobcoin key material (seed = SHA-256(mnemonic)[0..32], same as bobcoin's cryptoUtils.js). Unset = bobcoin wallet "not configured" with setup hints. Held in memory only; never persisted to the ledger. |
+
+Daemon JSON-RPC (ws://127.0.0.1:18765) payment methods: `GetWalletStatus`
+and `SendPayment {asset, amount_base, to, memo}` (amount_base = integer
+piconero for XMR, 1e-6 BOB for BOB). Ledger persistence lives in the
+desktop payment commands; daemon sends are direct wallet handoffs that
+return the txid only on real acceptance.
+
 ## Running
 Run the desktop app:
 ```bash

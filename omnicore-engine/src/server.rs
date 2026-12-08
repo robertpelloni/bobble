@@ -31,6 +31,20 @@ pub enum DaemonRequest {
         channel_id: String,
         since_clock: HashMap<String, u64>,
     },
+    /// Probe both wallet backends. details: [{asset, connected, address,
+    /// balance_base, unlocked_base, error}] — errors verbatim, never a
+    /// fabricated balance.
+    GetWalletStatus,
+    /// Direct wallet handoff of `amount_base` base units (piconero / 1e-6
+    /// BOB) to `to`. Returns the txid (XMR) or block hash (BOB) on real
+    /// acceptance; the exact backend error otherwise. Ledger persistence
+    /// is the embedder's job (see payments.rs module docs).
+    SendPayment {
+        asset: String,
+        amount_base: u64,
+        to: String,
+        memo: Option<String>,
+    },
 }
 
 /// Outgoing response payload from engine to client.
@@ -73,6 +87,12 @@ pub struct WebSocketServer {
     // Optional message router: when attached, SendMessage RPCs execute a
     // real MultipathRouter cascade instead of only queueing.
     router: Option<Arc<crate::router::MultipathRouter>>,
+    // Optional payment manager: when attached, GetWalletStatus /
+    // SendPayment RPCs talk to the real wallet backends (monero-wallet-rpc
+    // / bobcoin-consensus). Honesty contract: Ok only for a real handoff.
+    // Ledger persistence lives in the embedder (desktop payment commands);
+    // daemon sends are direct wallet handoffs returning the txid.
+    payments: Option<Arc<crate::payments::PaymentManager>>,
 }
 
 impl std::fmt::Debug for WebSocketServer {
@@ -83,6 +103,7 @@ impl std::fmt::Debug for WebSocketServer {
             .field("port", &self.port)
             .field("is_running", &self.is_running)
             .field("router_attached", &self.router.is_some())
+            .field("payments_attached", &self.payments.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -96,12 +117,18 @@ impl WebSocketServer {
             sessions: Arc::new(RwLock::new(HashMap::new())),
             senders: Arc::new(RwLock::new(HashMap::new())),
             router: None,
+            payments: None,
         }
     }
 
     /// Attaches a MultipathRouter so SendMessage RPCs dispatch for real.
     pub fn set_router(&mut self, router: Arc<crate::router::MultipathRouter>) {
         self.router = Some(router);
+    }
+
+    /// Attaches a PaymentManager so payment RPCs hit real wallet backends.
+    pub fn set_payments(&mut self, payments: Arc<crate::payments::PaymentManager>) {
+        self.payments = Some(payments);
     }
 
     pub fn url(&self) -> String {
@@ -352,10 +379,107 @@ impl WebSocketServer {
                     "clock_keys": since_clock.len(),
                 })),
             },
+            // Payments: probe wallet backends. Without an attached
+            // PaymentManager the response says so — never a fake balance.
+            DaemonRequest::GetWalletStatus => self.payments_status_response().await,
+            // Payments: direct wallet handoff. The txid (or block hash) is
+            // returned ONLY on real backend acceptance — matching the
+            // SendMessage honesty contract.
+            DaemonRequest::SendPayment { asset, amount_base, to, memo } => {
+                self.send_payment_response(asset, amount_base, to, memo).await
+            }
         };
 
         serde_json::to_string(&response)
             .map_err(|e| anyhow!("Failed to serialize response: {}", e))
+    }
+
+    /// GetWalletStatus response: one honest row per asset. Extracted from
+    /// the dispatch match to keep `handle_raw_request` flat.
+    async fn payments_status_response(&self) -> DaemonResponse {
+        use crate::payments::{format_amount, Asset};
+        let Some(payments) = &self.payments else {
+            return DaemonResponse::Error {
+                code: 503,
+                reason: "payments not attached to this daemon (set_payments was never called)".to_string(),
+            };
+        };
+        let mut rows = Vec::new();
+        for asset in [Asset::Monero, Asset::Bobcoin] {
+            let wallet = payments.wallet_for(asset);
+            match wallet.get_balance().await {
+                Ok(b) => rows.push(serde_json::json!({
+                    "asset": asset.ticker(),
+                    "connected": true,
+                    "address": wallet.get_address().await.ok(),
+                    "balance_base": b.total_base,
+                    "balance_display": format_amount(b.total_base, asset),
+                    "unlocked_base": b.unlocked_base,
+                    "error": null,
+                })),
+                Err(e) => rows.push(serde_json::json!({
+                    "asset": asset.ticker(),
+                    "connected": false,
+                    "address": null,
+                    "balance_base": null,
+                    "balance_display": null,
+                    "unlocked_base": null,
+                    "error": e.to_string(),
+                })),
+            }
+        }
+        DaemonResponse::Ok {
+            message: "Wallet status probed".to_string(),
+            details: Some(serde_json::json!(rows)),
+        }
+    }
+
+    /// SendPayment response: real handoff only. Extracted from the
+    /// dispatch match to keep `handle_raw_request` flat.
+    async fn send_payment_response(
+        &self,
+        asset: String,
+        amount_base: u64,
+        to: String,
+        memo: Option<String>,
+    ) -> DaemonResponse {
+        // dyn WalletClient method calls resolve without importing the trait.
+        let Some(payments) = &self.payments else {
+            return DaemonResponse::Error {
+                code: 503,
+                reason: "payments not attached to this daemon (set_payments was never called)".to_string(),
+            };
+        };
+        let asset = match crate::payments::Asset::from_db_str(&asset.to_ascii_lowercase()) {
+            Some(a) => a,
+            None => {
+                return DaemonResponse::Error {
+                    code: 400,
+                    reason: format!("unknown asset '{asset}' (expected monero|bobcoin)"),
+                };
+            }
+        };
+        if amount_base == 0 {
+            return DaemonResponse::Error {
+                code: 400,
+                reason: "amount_base must be greater than zero".to_string(),
+            };
+        }
+        match payments.wallet_for(asset).send(&to, amount_base, memo.as_deref()).await {
+            Ok(txid) => DaemonResponse::Ok {
+                message: format!("Payment handed to {} wallet", asset),
+                details: Some(serde_json::json!({
+                    "asset": asset.ticker(),
+                    "amount_base": amount_base,
+                    "to": to,
+                    "txid": txid,
+                })),
+            },
+            Err(e) => DaemonResponse::Error {
+                code: 502,
+                reason: format!("Payment failed: {e}"),
+            },
+        }
     }
 }
 
@@ -539,5 +663,65 @@ mod tests {
             )
             .await;
         assert_eq!(count_global, 2);
+    }
+
+    // Payment RPC honesty contract: without an attached PaymentManager the
+    // daemon says 503 — it must never fabricate a wallet. With mocks it
+    // round-trips; with empty input it rejects before touching a wallet.
+    #[tokio::test]
+    async fn test_payment_rpc_without_manager_errors_503() {
+        let server = WebSocketServer::new("127.0.0.1", 18765);
+        let res = server.handle_raw_request("s1", r#"{"type":"GetWalletStatus"}"#).await.unwrap();
+        assert!(res.contains("503"), "expected 503 without payments attached: {res}");
+        let res = server
+            .handle_raw_request(
+                "s1",
+                r#"{"type":"SendPayment","payload":{"asset":"monero","amount_base":100,"to":"addr","memo":null}}"#,
+            )
+            .await
+            .unwrap();
+        assert!(res.contains("503"), "expected 503 without payments attached: {res}");
+    }
+
+    #[tokio::test]
+    async fn test_payment_rpc_with_mocks_round_trips() {
+        use crate::payments::{MockWalletClient, PaymentManager};
+        let mut server = WebSocketServer::new("127.0.0.1", 18765);
+        server.set_payments(Arc::new(PaymentManager::new(
+            Box::new(MockWalletClient::new(crate::payments::Asset::Monero)),
+            Box::new(MockWalletClient::new(crate::payments::Asset::Bobcoin)),
+        )));
+
+        let res = server.handle_raw_request("s1", r#"{"type":"GetWalletStatus"}"#).await.unwrap();
+        assert!(res.contains("Wallet status probed"), "status probe failed: {res}");
+        assert!(res.contains("XMR") && res.contains("BOB"), "both assets reported: {res}");
+        assert!(res.contains("\"connected\":true"), "mock wallets are connected: {res}");
+
+        let res = server
+            .handle_raw_request(
+                "s1",
+                r#"{"type":"SendPayment","payload":{"asset":"bobcoin","amount_base":2500000,"to":"BobDest1","memo":"lunch"}}"#,
+            )
+            .await
+            .unwrap();
+        assert!(res.contains("mock_tx_BobDest1_2500000"), "mock txid returned: {res}");
+
+        // Validation happens before any wallet is touched.
+        let res = server
+            .handle_raw_request(
+                "s1",
+                r#"{"type":"SendPayment","payload":{"asset":"monero","amount_base":0,"to":"addr","memo":null}}"#,
+            )
+            .await
+            .unwrap();
+        assert!(res.contains("400") && res.contains("greater than zero"), "zero rejected: {res}");
+        let res = server
+            .handle_raw_request(
+                "s1",
+                r#"{"type":"SendPayment","payload":{"asset":"dogecoin","amount_base":5,"to":"addr","memo":null}}"#,
+            )
+            .await
+            .unwrap();
+        assert!(res.contains("unknown asset"), "unknown asset rejected: {res}");
     }
 }

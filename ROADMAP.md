@@ -103,6 +103,16 @@ Major, long-term structural milestones and structural plans.
 - [x] System tray completed: show/hide, pause/resume workers, probe bridges, quit-servers-only, quit all.
 - [x] Routing-profile selection wired into actual MultipathRouter execution (v1.1.1) and daemon subscriptions wired to WebSocketServer events (v1.2.0, live listener v1.3.0) — these two "Next" items were stale at the 2026-12-07 audit and are now closed.
 
+## Milestone 9: In-Messenger Payments — Monero + bobcoin (Shipped v1.20.5, hardening open)
+- [x] Engine `payments.rs`: PaymentManager + MoneroWalletClient (monero-wallet-rpc JSON-RPC) + BobcoinClient (local Ed25519 block signing, consensus-exact incl. demurrage) + honest mocks/unconfigured placeholder.
+- [x] SQLCipher `payment_requests` ledger with verbatim failure reasons (SCHEMA.md).
+- [x] Desktop UI: Pay/Request form, thread payment cards, Payments & wallets panel, integer-only amount parsing.
+- [x] Daemon JSON-RPC `GetWalletStatus` / `SendPayment` with honest 503/400 errors.
+- [ ] First REAL payment proof against a live monero-wallet-rpc (staged wallet + second address) — the payments equivalent of Milestone 8. Needs user: a wallet-rpc instance.
+- [ ] Confirmation polling: observe XMR txs via `get_transfers` and bobcoin receive blocks via `/pending/:account`, advancing ledger rows Requested→Sent→Confirmed automatically.
+- [ ] Mobile payments UI (Settings + thread actions over the daemon payment RPC).
+- [ ] Daemon-side ledger persistence (today daemon sends are direct wallet handoffs; ledger lives in the desktop commands).
+
 ## Milestone 8: First Live Bridge (Open — the actual product)
 - [ ] Matrix bridge: real login (access token), sync, join room, send + receive against a real homeserver, proven end-to-end with a second account.
 - [ ] Discord bot bridge: real bot token, send + receive in a real server.

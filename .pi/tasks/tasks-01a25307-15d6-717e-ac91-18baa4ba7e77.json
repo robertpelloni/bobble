@@ -1,5 +1,5 @@
 {
-  "nextId": 10,
+  "nextId": 13,
   "tasks": [
     {
       "id": "1",
@@ -65,13 +65,13 @@
       "id": "6",
       "subject": "Repo sync: merge new Dependabot branches (cargo + mobile npm)",
       "description": "Interrogate origin/dependabot/cargo/cargo-1cadb97a2a and origin/dependabot/npm_and_yarn/omnicore-mobile/npm_and_yarn-c6a5d90bc6. Merge into main if they contain useful, safe dependency updates (run full test gate after); otherwise document why rejected. Then catch up any behind branches.",
-      "status": "in_progress",
+      "status": "completed",
       "activeForm": "Reconciling new Dependabot branches",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1796701723817,
-      "updatedAt": 1796701867848
+      "updatedAt": 1796703347690
     },
     {
       "id": "7",
@@ -108,6 +108,42 @@
       "blockedBy": [],
       "createdAt": 1796701724404,
       "updatedAt": 1796701724404
+    },
+    {
+      "id": "10",
+      "subject": "Engine: payments module (Monero + bobcoin clients, ledger, tests)",
+      "description": "omnicore-engine/src/payments.rs: Payment/PaymentRequest domain models (asset XMR|BOB, amount, memo, status lifecycle, txid), MoneroWalletClient (monero-wallet-rpc JSON-RPC: get_address/get_balance/transfer/get_transfers — honest failure when no wallet, new_mock() for tests), BobcoinClient (bobcoin-consensus Express API: /balance/:account, /pending/:account, POST /process — experimental, honestly labeled), PaymentManager + SQLCipher payment tables (SCHEMA.md). Rust tests: honest production errors + mock flows.",
+      "status": "completed",
+      "activeForm": "Building engine payments module",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796703469547,
+      "updatedAt": 1796705096096
+    },
+    {
+      "id": "11",
+      "subject": "UI: payment forms, thread payment cards, wallet panel, tooltips",
+      "description": "omnicore-ui: Tauri commands (get_wallet_status, get_payments, create_payment_request, send_payment, check_payment_status), composer Pay/Request button + payment form (asset, amount, memo), payment cards in thread, Payments/wallet panel with honest offline states, tooltips citing engine symbols. UI tests. Mirror in MANUAL.md.",
+      "status": "completed",
+      "activeForm": "Wiring payments into UI",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796703469565,
+      "updatedAt": 1796707921498
+    },
+    {
+      "id": "12",
+      "subject": "Payments: daemon RPC, docs, version bump, full gate, push",
+      "description": "Daemon JSON-RPC payment methods (tag=\"type\" envelope), mobile settings touch, docs (MANUAL/README/CHANGELOG/ROADMAP/TODO/IDEAS), version bump 1.20.5 across 7 files, full gate, HANDOFF entry, commit + push.",
+      "status": "in_progress",
+      "activeForm": "Finishing payments integration",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796703469577,
+      "updatedAt": 1796707921527
     }
   ]
 }

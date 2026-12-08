@@ -1,4 +1,4 @@
-# OmniCore User Manual (v1.20.0)
+# OmniCore User Manual (v1.20.5)
 
 One page. Everything is on it — there are no other dashboard pages to find.
 
@@ -14,6 +14,27 @@ One page. Everything is on it — there are no other dashboard pages to find.
 8. **Engine & system (bottom right)** — Device telemetry and appliance policy, the **offline outbox** (real queued count; **Retry outbox** re-runs ready messages through the active profile with backoff, dropping after 5 attempts), the daemon endpoint (`ws://127.0.0.1:18765`) with a channel **Subscribe** control for event notifications, and the complete engine capability map. Filter by area to audit exactly what the Rust engine implements — each row names its source symbol.
 
 Every heading and most controls have a **? tooltip** — hover or keyboard-focus it for a plain-language explanation.
+
+## Payments (Monero + bobcoin)
+Pay or request money inside any conversation via the **Pay / Request**
+button next to Attach:
+
+- **Send payment** moves real value through the wallet backends: Monero
+  (XMR) via `monero-wallet-rpc` (keys stay in the wallet process), bobcoin
+  (BOB) via the bobcoin-consensus node (experimental — no live chain, no
+  economic value; blocks are Ed25519-signed locally).
+- **Request payment** records a request in the ledger; no funds move.
+- Every outcome — success AND failure — lands in the encrypted payment
+  ledger with the exact backend error. If a wallet is down you will see
+  the real reason (e.g. "monero-wallet-rpc not reachable at …"), never a
+  fake balance or invented txid.
+- Amounts are entered in display units (XMR / BOB) and converted to exact
+  integer base units (piconero / 1e-6 BOB); money never touches floating
+  point. Memos stay in the local ledger (Monero has no on-chain memo).
+- The **Payments & wallets** panel under Security & privacy shows live
+  balances and receiving addresses per asset, with connected/not-reachable/
+  not-configured states spelled out.
+- Payments are irreversible — double-check the recipient address.
 
 ## Persistence
 

@@ -131,6 +131,20 @@ Stores latest synchronization cursors per platform (e.g. Matrix sync batch token
 - `token` TEXT NOT NULL
 - `updated_at` INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
 
+### `payment_requests`
+Payment ledger for in-chat Monero (XMR) and bobcoin (BOB) value transfer (added v1.20.5, `payments.rs`). Every request and send is recorded — including failures, whose exact reason is preserved after a `failed|` prefix in `status` so the UI can show what happened verbatim.
+- `id` INTEGER PRIMARY KEY AUTOINCREMENT
+- `thread_id` INTEGER (FK -> threads.id ON DELETE SET NULL; NULL for wallet-only operations)
+- `counterparty` TEXT NOT NULL (unified id / display name of the other party)
+- `asset` TEXT NOT NULL (`monero` | `bobcoin`; unknown values are rejected on read, never re-mapped)
+- `amount_base` INTEGER NOT NULL (integer base units: piconero for XMR, 1e-6 BOB for BOB — exact fixed-point in SQLite; conversion to bobcoin's f64 units happens only at the lattice block boundary)
+- `memo` TEXT (local-only; Monero has no plaintext on-chain memo field, so the memo lives in the ledger)
+- `status` TEXT NOT NULL DEFAULT `requested` (`requested` | `sent` | `confirmed` | `failed|<reason>`)
+- `txid` TEXT (XMR tx hash or bobcoin block hash, assigned at handoff)
+- `created_at` / `updated_at` INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
+
+Security notes: the ledger stores no wallet keys or seeds. Monero signing happens exclusively inside `monero-wallet-rpc` (OmniCore only issues JSON-RPC requests); bobcoin keys are derived locally from a mnemonic supplied at client construction and held only in memory for signing.
+
 ---
 
 ## 4. High-Throughput Indexes

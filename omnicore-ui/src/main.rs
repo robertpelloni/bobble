@@ -1876,6 +1876,268 @@ fn quit_app(app_handle: AppHandle) {
     app_handle.exit(0);
 }
 
+// ---------------------------------------------------------------------------
+// Payments (v1.20.5): Monero + bobcoin value transfer inside conversations.
+// Backend config comes from the environment (documented in DEPLOY.md):
+//   OMNICORE_MONERO_WALLET_RPC   default http://127.0.0.1:18083/json_rpc
+//   OMNICORE_BOBCOIN_ENDPOINT    e.g. http://127.0.0.1:3000 (bobcoin-consensus)
+//   OMNICORE_BOBCOIN_MNEMONIC    bobcoin key material (never persisted here;
+//                                held in memory by the client for signing only)
+// Honesty rules mirror the bridges: no wallet, no fake balance — every
+// command reports the real backend error verbatim.
+// ---------------------------------------------------------------------------
+
+/// Parse a user-entered display amount ("41.25") into integer base units.
+/// Rejects negatives, empties, >decimals precision, and values that would
+/// overflow u64 — with specific error strings the UI shows verbatim.
+fn parse_amount_to_base(amount: &str, asset: omnicore_engine::payments::Asset) -> Result<u64, String> {
+    use omnicore_engine::payments::{BOB_DECIMALS, XMR_DECIMALS};
+    let trimmed = amount.trim();
+    if trimmed.is_empty() {
+        return Err("amount is empty".into());
+    }
+    let (int_part, frac_part) = match trimmed.split_once('.') {
+        Some((i, f)) => (i, f),
+        None => (trimmed, ""),
+    };
+    if int_part.is_empty() && frac_part.is_empty() {
+        return Err("amount is not a number".into());
+    }
+    let decimals = match asset {
+        omnicore_engine::payments::Asset::Monero => XMR_DECIMALS as usize,
+        omnicore_engine::payments::Asset::Bobcoin => BOB_DECIMALS as usize,
+    };
+    if frac_part.len() > decimals {
+        return Err(format!(
+            "too many decimal places for {asset}: max {decimals}"
+        ));
+    }
+    // Integer math only: parse digits, pad the fraction to the asset's
+    // decimals. f64 is never used for money here.
+    let int_units: u64 = if int_part.is_empty() {
+        0
+    } else {
+        int_part
+            .parse::<u64>()
+            .map_err(|_| format!("invalid amount '{trimmed}'"))?
+    };
+    let frac_padded = format!("{frac_part:0<decimals$}");
+    let frac_units: u64 = if frac_padded.is_empty() {
+        0
+    } else {
+        frac_padded
+            .parse::<u64>()
+            .map_err(|_| format!("invalid amount '{trimmed}'"))?
+    };
+    let scale = 10u64
+        .checked_pow(decimals as u32)
+        .ok_or_else(|| "asset decimals overflow".to_string())?;
+    let total = int_units
+        .checked_mul(scale)
+        .and_then(|v| v.checked_add(frac_units))
+        .ok_or_else(|| format!("amount '{trimmed}' is too large"))?;
+    if total == 0 {
+        return Err("amount must be greater than zero".into());
+    }
+    Ok(total)
+}
+
+fn parse_asset(asset: &str) -> Result<omnicore_engine::payments::Asset, String> {
+    match asset.trim().to_ascii_lowercase().as_str() {
+        "monero" | "xmr" => Ok(omnicore_engine::payments::Asset::Monero),
+        "bobcoin" | "bob" => Ok(omnicore_engine::payments::Asset::Bobcoin),
+        other => Err(format!("unknown asset '{other}' (expected monero|bobcoin)")),
+    }
+}
+
+/// Build the wallet manager from env config. The bobcoin client is only
+/// built when a mnemonic is configured — deriving keys from an empty
+/// mnemonic would silently sign with an unintended key, so we refuse.
+fn build_payment_manager() -> Result<(omnicore_engine::payments::PaymentManager, bool), String> {
+    use omnicore_engine::payments::{BobcoinClient, MoneroWalletClient, PaymentManager};
+    let monero_endpoint = std::env::var("OMNICORE_MONERO_WALLET_RPC")
+        .unwrap_or_else(|_| "http://127.0.0.1:18083/json_rpc".into());
+    let bobcoin_mnemonic = std::env::var("OMNICORE_BOBCOIN_MNEMONIC").ok().filter(|s| !s.trim().is_empty());
+    let bobcoin_configured = bobcoin_mnemonic.is_some();
+    let bobcoin_endpoint =
+        std::env::var("OMNICORE_BOBCOIN_ENDPOINT").unwrap_or_else(|_| "http://127.0.0.1:3000".into());
+    let bobcoin = match bobcoin_mnemonic {
+        Some(m) => Box::new(BobcoinClient::new(&bobcoin_endpoint, &m))
+            as Box<dyn omnicore_engine::payments::WalletClient>,
+        None => Box::new(omnicore_engine::payments::UnconfiguredWallet::new(
+            omnicore_engine::payments::Asset::Bobcoin,
+            "bobcoin wallet not configured: set OMNICORE_BOBCOIN_MNEMONIC (and optionally OMNICORE_BOBCOIN_ENDPOINT)",
+        )) as Box<dyn omnicore_engine::payments::WalletClient>,
+    };
+    Ok((
+        PaymentManager::new(Box::new(MoneroWalletClient::new(&monero_endpoint)), bobcoin),
+        bobcoin_configured,
+    ))
+}
+
+/// One wallet's status for the Payments panel. `connected: false` always
+/// carries the exact backend error in `error` — the UI never shows a
+/// made-up balance.
+#[derive(serde::Serialize, Clone)]
+struct WalletStatusInfo {
+    asset: String,
+    configured: bool,
+    connected: bool,
+    address: Option<String>,
+    balance_display: Option<String>,
+    unlocked_display: Option<String>,
+    error: Option<String>,
+}
+
+#[tauri::command]
+async fn get_wallet_status() -> Result<Vec<WalletStatusInfo>, String> {
+    use omnicore_engine::payments::{format_amount, Asset};
+    let (mgr, bobcoin_configured) = build_payment_manager()?;
+    let mut out = Vec::new();
+    for (asset, configured) in [(Asset::Monero, true), (Asset::Bobcoin, bobcoin_configured)] {
+        let wallet = mgr.wallet_for(asset);
+        let mut info = WalletStatusInfo {
+            asset: asset.ticker().into(),
+            configured,
+            connected: false,
+            address: None,
+            balance_display: None,
+            unlocked_display: None,
+            error: None,
+        };
+        match wallet.get_balance().await {
+            Ok(b) => {
+                info.connected = true;
+                info.balance_display = Some(format_amount(b.total_base, asset));
+                info.unlocked_display = Some(format_amount(b.unlocked_base, asset));
+                info.address = wallet.get_address().await.ok();
+            }
+            Err(e) => info.error = Some(e.to_string()),
+        }
+        out.push(info);
+    }
+    Ok(out)
+}
+
+/// Payment ledger rows, newest first. `thread_id` narrows to a thread.
+#[tauri::command]
+async fn get_payments(
+    state: State<'_, AppState>,
+    thread_id: Option<i64>,
+) -> Result<Vec<omnicore_engine::payments::PaymentRecord>, String> {
+    let db_guard = state.db.lock().unwrap();
+    let db = db_guard.as_ref().ok_or("database not open — call init_engine first")?;
+    db.list_payments(thread_id).map_err(|e| e.to_string())
+}
+
+/// Record a payment REQUEST (asking someone to pay you). No wallet
+/// interaction: the row lives in the ledger with status `requested`.
+#[tauri::command]
+async fn create_payment_request(
+    state: State<'_, AppState>,
+    thread_id: Option<i64>,
+    counterparty: String,
+    asset: String,
+    amount: String,
+    memo: Option<String>,
+) -> Result<omnicore_engine::payments::PaymentRecord, String> {
+    use omnicore_engine::payments::PaymentStatus;
+    let asset = parse_asset(&asset)?;
+    let amount_base = parse_amount_to_base(&amount, asset)?;
+    // Guard scoped to this block: holding a MutexGuard<Option<Database>>
+    // (rusqlite Connection is !Send) across the later await would make the
+    // command future non-Send and deadlock the Tauri IPC runtime.
+    let id = {
+        let db_guard = state.db.lock().unwrap();
+        let db = db_guard.as_ref().ok_or("database not open — call init_engine first")?;
+        db.insert_payment(
+            thread_id,
+            &counterparty,
+            asset,
+            amount_base,
+            memo.as_deref(),
+            &PaymentStatus::Requested,
+            None,
+        )
+        .map_err(|e| e.to_string())?
+    };
+    let all = get_payments(state, thread_id).await?;
+    all.into_iter()
+        .find(|p| p.id == id)
+        .ok_or_else(|| "payment row disappeared after insert".to_string())
+}
+
+/// Send a payment through the wallet backend and record the outcome
+/// (success AND failure both land in the ledger — with the exact error).
+#[tauri::command]
+async fn send_payment(
+    state: State<'_, AppState>,
+    thread_id: Option<i64>,
+    counterparty: String,
+    asset: String,
+    amount: String,
+    to: String,
+    memo: Option<String>,
+) -> Result<omnicore_engine::payments::PaymentRecord, String> {
+    use omnicore_engine::payments::PaymentStatus;
+    let asset = parse_asset(&asset)?;
+    let amount_base = parse_amount_to_base(&amount, asset)?;
+    let (mgr, _) = build_payment_manager()?;
+
+    // Step 1: ledger row (requested). The std Mutex guard is scoped to
+    // each block — never held across an await, or the command future
+    // stops being Send and tokio deadlocks the whole IPC layer.
+    let id = {
+        let db_guard = state.db.lock().unwrap();
+        let db = db_guard.as_ref().ok_or("database not open — call init_engine first")?;
+        db.insert_payment(
+            thread_id,
+            &counterparty,
+            asset,
+            amount_base,
+            memo.as_deref(),
+            &PaymentStatus::Requested,
+            None,
+        )
+        .map_err(|e| e.to_string())?
+    };
+
+    // Step 2: the actual wallet handoff (awaits freely — no locks held).
+    let (status, txid) = match mgr.wallet_for(asset).send(&to, amount_base, memo.as_deref()).await {
+        Ok(tx) => (PaymentStatus::Sent, Some(tx)),
+        Err(e) => (PaymentStatus::Failed(e.to_string()), None),
+    };
+
+    // Step 3: persist the honest outcome.
+    {
+        let db_guard = state.db.lock().unwrap();
+        let db = db_guard.as_ref().ok_or("database not open — call init_engine first")?;
+        db.update_payment_status(id, &status, txid.as_deref()).map_err(|e| e.to_string())?;
+    }
+
+    let record = {
+        let db_guard = state.db.lock().unwrap();
+        let db = db_guard.as_ref().ok_or("database not open — call init_engine first")?;
+        db.list_payments(thread_id)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|p| p.id == id)
+            .ok_or_else(|| "payment row disappeared after insert".to_string())?
+    };
+    push_activity(
+        &state,
+        "PAYMENT",
+        format!(
+            "{} {} to {} — {}",
+            omnicore_engine::payments::format_amount(amount_base, asset),
+            asset,
+            counterparty,
+            record.status.to_db()
+        ),
+    );
+    Ok(record)
+}
+
 // Setup System Tray Icon & Menu.
 // The tray is the always-available control surface when the window is hidden:
 // show/hide, pause/resume routing workers, probe bridges, and quit servers.
@@ -2007,6 +2269,10 @@ fn main() {
             attach_mesh_peer,
             get_mesh_info,
             run_bridge_probe,
+            get_wallet_status,
+            get_payments,
+            create_payment_request,
+            send_payment,
             get_daemon_status,
             subscribe_daemon_events,
             quit_app
@@ -2018,6 +2284,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::state::*;
+    use super::{parse_amount_to_base, parse_asset};
 
     #[test]
     fn test_app_state_defaults() {
@@ -2466,5 +2733,38 @@ mod tests {
         let b = bridges.iter().find(|b| b.protocol == "Simplex").unwrap();
         assert!(b.connected);
         assert_eq!(b.status, "Connected");
+    }
+
+    // Payments: integer-only amount parsing. Money never touches f64 —
+    // display strings convert straight to base units.
+    #[test]
+    fn test_parse_amount_to_base() {
+        use omnicore_engine::payments::Asset;
+        assert_eq!(parse_amount_to_base("1", Asset::Monero).unwrap(), 1_000_000_000_000);
+        assert_eq!(parse_amount_to_base("0.5", Asset::Monero).unwrap(), 500_000_000_000);
+        assert_eq!(parse_amount_to_base("41.25", Asset::Bobcoin).unwrap(), 41_250_000);
+        assert_eq!(parse_amount_to_base(".25", Asset::Bobcoin).unwrap(), 250_000);
+        assert_eq!(parse_amount_to_base("1.", Asset::Bobcoin).unwrap(), 1_000_000);
+        // Rejections carry specific messages the UI shows verbatim.
+        assert!(parse_amount_to_base("", Asset::Monero).unwrap_err().contains("empty"));
+        assert!(parse_amount_to_base("0", Asset::Monero).unwrap_err().contains("greater than zero"));
+        assert!(parse_amount_to_base("-1", Asset::Monero).is_err());
+        assert!(parse_amount_to_base("abc", Asset::Monero).is_err());
+        // Bobcoin has 6 decimals: a 7th is rejected, not silently rounded.
+        assert!(parse_amount_to_base("0.0000001", Asset::Bobcoin).unwrap_err().contains("decimal"));
+        // Monero's 12 decimals are fine.
+        assert_eq!(parse_amount_to_base("0.000000000001", Asset::Monero).unwrap(), 1);
+        // Overflow guard.
+        assert!(parse_amount_to_base("99999999999999999999", Asset::Monero).is_err());
+    }
+
+    #[test]
+    fn test_parse_asset_aliases() {
+        use omnicore_engine::payments::Asset;
+        assert_eq!(parse_asset("monero").unwrap(), Asset::Monero);
+        assert_eq!(parse_asset("XMR").unwrap(), Asset::Monero);
+        assert_eq!(parse_asset("Bobcoin").unwrap(), Asset::Bobcoin);
+        assert_eq!(parse_asset("bob").unwrap(), Asset::Bobcoin);
+        assert!(parse_asset("dogecoin").unwrap_err().contains("unknown asset"));
     }
 }

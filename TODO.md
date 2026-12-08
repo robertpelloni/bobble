@@ -14,6 +14,10 @@ Granular short-term features, immediate bug fixes, and explicit tasks.
 ## Next — the actual product
 
 - [ ] **Live-network credentialled delivery proof** (needs user: Matrix homeserver / signald / Discord token + host choice). Until this lands, bobble has never delivered a real message on any network. Planned order: Matrix first (SDK already a dependency), then a Discord bot as the second real bridge so fallback routing becomes meaningful.
+- [ ] **First real payment proof** (needs user: a local `monero-wallet-rpc` instance with a small staged wallet + a second receiving address). Same class of proof as live delivery — runbook ready in DEPLOY.md.
+- [ ] Payment confirmation polling: XMR via `get_transfers`, bobcoin via `/pending/:account` receive blocks → auto-advance ledger rows Requested→Sent→Confirmed.
+- [ ] Mobile payments UI (daemon payment RPC already exposes GetWalletStatus/SendPayment).
+- [ ] Daemon-side ledger persistence (today: desktop commands own the `payment_requests` ledger; daemon sends are direct wallet handoffs returning txids).
 
 > **2026-12-07 E2E audit (v1.20.3→v1.20.4):** full sweep of the live desktop
 > app (WebView2 CDP) + preview UI + daemon socket passed. Verified live:

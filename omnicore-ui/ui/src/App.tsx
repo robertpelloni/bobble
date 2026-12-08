@@ -30,6 +30,8 @@ interface CallInfo { route_id: string; contact_name: string; source_protocol: st
 interface PeerTrustInfo { name: string; score: number; tier: string; successful_deliveries: number; spam_violations: number; }
 interface MeshInfo { connected_peers: number; queued_forwards: number; seen_packets: number; }
 interface AttachmentInfo { id: number; message_id: number; recipient: string; file_name: string; mime_type: string; file_size_bytes: number; sha256_hash: string; }
+interface WalletStatusInfo { asset: string; configured: boolean; connected: boolean; address: string | null; balance_display: string | null; unlocked_display: string | null; error: string | null; }
+interface PaymentRecord { id: number; thread_id: number | null; counterparty: string; asset: string; amount_base: number; memo: string | null; status: string; txid: string | null; created_at: number; updated_at: number; }
 interface DiscoveredPeerInfo { client_id: string; unified_id: string; address: string; supported_protocols: string[]; last_seen: number; }
 
 const PROTOCOLS = ['Signal', 'Matrix', 'Discord', 'Simplex', 'Tox', 'iMessage', 'SMS', 'Nostr'];
@@ -165,6 +167,15 @@ export default function App() {
   const [prekeyRemaining, setPrekeyRemaining] = useState<number | null>(null);
   const [showTrayMenu, setShowTrayMenu] = useState(false);
   const [notice, setNotice] = useState('');
+  // Payments (Monero + bobcoin): wallet status is always the real backend
+  // answer — errors are shown verbatim instead of made-up balances.
+  const [wallets, setWallets] = useState<WalletStatusInfo[]>([]);
+  const [payments, setPayments] = useState<PaymentRecord[]>([]);
+  const [showPayForm, setShowPayForm] = useState(false);
+  const [payAsset, setPayAsset] = useState('monero');
+  const [payAmount, setPayAmount] = useState('');
+  const [payMemo, setPayMemo] = useState('');
+  const [payTo, setPayTo] = useState('');
 
   const logLocal = (kind: string, detail: string) => setActivity((p) => [{ id: `evt_${Date.now()}`, kind, detail, timestamp: 'Just now' }, ...p].slice(0, 50));
 
@@ -192,6 +203,8 @@ export default function App() {
       invoke('get_reputations').then((res) => setReputations(res as PeerTrustInfo[])).catch(console.error);
       invoke('get_calls').then((res) => setCalls(res as CallInfo[])).catch(console.error);
       invoke('get_attachments').then((res) => setAttachments(res as AttachmentInfo[])).catch(console.error);
+      invoke('get_wallet_status').then((res) => setWallets(res as WalletStatusInfo[])).catch((e) => console.error('wallet status:', e));
+      invoke('get_payments', { threadId: null }).then((res) => setPayments(res as PaymentRecord[])).catch((e) => console.error('payments:', e));
       invoke('get_discovered_peers').then((res) => setDiscoveredPeers(res as DiscoveredPeerInfo[])).catch(console.error);
     }).catch((e) => setEngineStatus(`Engine error: ${e}`));
     invoke('get_system_metrics').then((r) => setMetrics(r as SystemMetrics)).catch(console.error);
@@ -250,6 +263,44 @@ export default function App() {
     if (isTauri) invoke('run_bridge_probe').then((a) => setActivity(a as ActivityEvent[])).catch(console.error);
     else logLocal('HEALTH_PROBE', 'Heartbeat probe sent to all open/half-open circuits (BridgeHeartbeatProber)');
     setNotice('Bridge health probe sent — see Activity below.');
+  };
+
+  // Payments: send through the real wallet backend (monero-wallet-rpc or
+  // bobcoin-consensus). Failures land in the ledger with the exact reason,
+  // which is also what the notice shows — no optimistic fake success.
+  const refreshPayments = () => {
+    if (!isTauri) return;
+    invoke('get_payments', { threadId: null }).then((r) => setPayments(r as PaymentRecord[])).catch(console.error);
+    invoke('get_wallet_status').then((r) => setWallets(r as WalletStatusInfo[])).catch(console.error);
+    invoke('get_activity_log').then((a) => setActivity(a as ActivityEvent[])).catch(console.error);
+  };
+
+  const handleSendPayment = () => {
+    if (!payAmount.trim()) { setNotice('Enter a payment amount first.'); return; }
+    if (!payTo.trim()) { setNotice('Enter the recipient wallet address / account.'); return; }
+    if (!isTauri) { setNotice('Payment (preview): launch the desktop app to move real funds.'); return; }
+    invoke('send_payment', { threadId: null, counterparty: selectedContact.name, asset: payAsset, amount: payAmount.trim(), to: payTo.trim(), memo: payMemo.trim() || null })
+      .then((r) => {
+        const p = r as PaymentRecord;
+        setNotice(p.status.startsWith('sent')
+          ? `Payment sent: ${payAmount} ${payAsset.toUpperCase()} to ${payTo.trim()} — txid ${p.txid ?? 'pending'} (recorded in the payment ledger).`
+          : `Payment failed and was recorded honestly in the ledger: ${p.status.replace('failed|', '')}`);
+        setPayAmount(''); setPayMemo('');
+        refreshPayments();
+      })
+      .catch((e) => setNotice(`Payment failed: ${e}`));
+  };
+
+  const handleRequestPayment = () => {
+    if (!payAmount.trim()) { setNotice('Enter an amount to request.'); return; }
+    if (!isTauri) { setNotice('Payment request (preview): launch the desktop app to record a real request.'); return; }
+    invoke('create_payment_request', { threadId: null, counterparty: selectedContact.name, asset: payAsset, amount: payAmount.trim(), memo: payMemo.trim() || null })
+      .then(() => {
+        setNotice(`Payment request recorded: ${payAmount} ${payAsset.toUpperCase()} from ${selectedContact.name}${payMemo.trim() ? ` — “${payMemo.trim()}”` : ''}.`);
+        setPayAmount(''); setPayMemo('');
+        refreshPayments();
+      })
+      .catch((e) => setNotice(`Payment request failed: ${e}`));
   };
 
   const handleExportIdentity = () => {
@@ -435,6 +486,19 @@ export default function App() {
                 {msg.is_outgoing && <span className="text-[9px] text-slate-500 pr-1">Status: {msg.status}</span>}
               </div>
             ))}
+            {/* Payment cards: ledger rows for this conversation, newest first.
+                Status text is verbatim from the payment ledger (payments.rs /
+                payment_requests) — including exact failure reasons. */}
+            {payments.filter((p) => p.counterparty === selectedContact.name).map((p) => (
+              <div key={`pay-${p.id}`} className={`max-w-xl rounded-lg border p-3 text-xs ${p.status.startsWith('failed') ? 'bg-rose-950/40 border-rose-900' : p.status === 'confirmed' ? 'bg-emerald-950/40 border-emerald-900' : 'bg-slate-800 border-slate-700'}`} title={`Payment ledger row #${p.id} (SQLCipher payment_requests). Status: ${p.status}. Asset contract: ${p.asset === 'monero' ? 'MoneroWalletClient (monero-wallet-rpc JSON-RPC)' : 'BobcoinClient (bobcoin-consensus lattice block, Ed25519-signed)'} — omnicore-engine/src/payments.rs.`}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-amber-300">{p.asset === 'monero' ? 'XMR' : 'BOB'} payment</span>
+                  <span className="text-slate-400">{p.status.replace('failed|', 'failed: ')}</span>
+                </div>
+                <div className="mt-1 text-slate-200">Amount: <strong>{p.asset === 'monero' ? (p.amount_base / 1e12).toFixed(12).replace(/0+$/, '').replace(/\.$/, '') : (p.amount_base / 1e6).toFixed(6).replace(/0+$/, '').replace(/\.$/, '')} {p.asset === 'monero' ? 'XMR' : 'BOB'}</strong>{p.memo ? ` · “${p.memo}”` : ''}</div>
+                {p.txid && <div className="mt-1 font-mono text-[10px] text-slate-400 break-all">txid: {p.txid}</div>}
+              </div>
+            ))}
           </div>
 
           <div className="p-4 border-t border-slate-800 bg-slate-900/60 shrink-0">
@@ -448,8 +512,20 @@ export default function App() {
             <form onSubmit={handleSendMessage} className="flex items-center gap-2">
               <input type="text" placeholder={`Message ${selectedContact.name} via ${primaryProtocol}…`} aria-label={`Message ${selectedContact.name}`} value={inputText} onChange={(e) => setInputText(e.target.value)} className="flex-1 bg-slate-950 border border-slate-700 rounded-lg p-3 text-sm placeholder-slate-500 focus:outline-none focus:border-sky-600" />
               <label className="px-3 py-3 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs cursor-pointer" title="Attach a file (max 2 MiB). The file is SHA-256 hashed and recorded in the encrypted SQLCipher attachments table linked to this conversation; an attachment label appears in the thread. Bridges are text transports, so the metadata + hash are the durable record.">Attach<input type="file" className="hidden" aria-label="Attach a file" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (!f) return; if (!isTauri) { setNotice('Attach (preview): launch the desktop app to record a real attachment.'); return; } f.arrayBuffer().then((buf) => invoke('attach_file', { recipientName: selectedContact.name, fileName: f.name, mimeType: f.type || 'application/octet-stream', data: Array.from(new Uint8Array(buf)) }).then((r) => { const a = r as AttachmentInfo; setNotice(`Attachment ${a.file_name} (${a.file_size_bytes} bytes) recorded for ${a.recipient}.`); invoke('get_messages').then((m) => setMessages(m as MessageItem[])).catch(console.error); invoke('get_attachments').then((x) => setAttachments(x as AttachmentInfo[])).catch(console.error); invoke('get_activity_log').then((x) => setActivity(x as ActivityEvent[])).catch(console.error); }).catch((err) => setNotice(`Attach failed: ${err}`))).catch((err) => setNotice(`Could not read file: ${err}`)); }} /></label>
+              <button type="button" onClick={() => setShowPayForm(!showPayForm)} className="px-3 py-3 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs" title="Send or request a Monero (XMR) or bobcoin (BOB) payment in this conversation. Amounts move through the real wallet backends (monero-wallet-rpc / bobcoin-consensus) and every outcome is recorded in the SQLCipher payment ledger — payments.rs PaymentManager.">Pay / Request</button>
               <button type="submit" className="px-6 py-3 bg-sky-700 hover:bg-sky-600 rounded-lg font-semibold text-sm">Send</button>
             </form>
+            {showPayForm && (
+              <div className="mt-2 bg-slate-800/70 border border-slate-700 rounded p-2.5 flex flex-wrap items-end gap-2 text-xs">
+                <label className="flex flex-col gap-1"><span className="text-[10px] text-slate-400">Asset <Tip text="XMR = real Monero via monero-wallet-rpc (keys stay in the wallet process). BOB = experimental bobcoin — no live chain or economic value; blocks are Ed25519-signed locally (payments.rs BobcoinClient)." /></span><select value={payAsset} onChange={(e) => setPayAsset(e.target.value)} className="bg-slate-900 border border-slate-700 rounded p-1.5"><option value="monero">Monero (XMR)</option><option value="bobcoin">Bobcoin (BOB, experimental)</option></select></label>
+                <label className="flex flex-col gap-1"><span className="text-[10px] text-slate-400">Amount <Tip text="Display units (XMR or BOB). Converted to integer base units (piconero / 1e-6 BOB) before touching the ledger — no floating-point money." /></span><input type="text" placeholder="0.00" aria-label="Payment amount" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} className="w-24 bg-slate-900 border border-slate-700 rounded p-1.5" /></label>
+                <label className="flex flex-col gap-1"><span className="text-[10px] text-slate-400">Memo <Tip text="Stored in the local payment ledger only. Monero has no plaintext on-chain memo field; bobcoin carries it in the block payload." /></span><input type="text" placeholder="What's it for?" aria-label="Payment memo" value={payMemo} onChange={(e) => setPayMemo(e.target.value)} className="w-36 bg-slate-900 border border-slate-700 rounded p-1.5" /></label>
+                <label className="flex flex-col gap-1"><span className="text-[10px] text-slate-400">Recipient wallet <Tip text="Destination: a Monero address (starts with 4...) or a bobcoin account (base58 public key). Double-check — payments are not reversible." /></span><input type="text" placeholder="Address / account" aria-label="Recipient wallet address" value={payTo} onChange={(e) => setPayTo(e.target.value)} className="w-52 bg-slate-900 border border-slate-700 rounded p-1.5 font-mono" /></label>
+                <button type="button" onClick={handleSendPayment} className="px-3 py-1.5 bg-amber-700 hover:bg-amber-600 rounded font-semibold" title="Hand the payment to the wallet backend for real delivery. Success returns a txid; failure returns the exact backend error — both are recorded in the ledger.">Send payment</button>
+                <button type="button" onClick={handleRequestPayment} className="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 rounded font-semibold" title="Record a payment request (asking this person to pay you). No funds move; the request lives in the payment ledger with status 'requested'.">Request payment</button>
+                <button type="button" onClick={() => setShowPayForm(false)} className="px-2 py-1.5 bg-slate-700 rounded">Close</button>
+              </div>
+            )}
           </div>
         </main>
 
@@ -492,6 +568,19 @@ export default function App() {
       <div className="h-[300px] shrink-0 border-t border-slate-800 bg-slate-900/60 grid grid-cols-1 lg:grid-cols-3 overflow-hidden">
         <div className="overflow-y-auto border-r border-slate-800">
           <Section title="Security & privacy" tip="Your cryptographic identity, forward-secret sessions, encrypted backup, and optional Tor routing. Fingerprints let contacts verify they are really talking to you.">
+            {/* Payments & wallets: live backend status with honest errors —
+                never a fabricated balance. Engine: payments.rs */}
+            <div className="mb-3 bg-slate-950/50 border border-slate-800 rounded p-2.5">
+              <div className="flex items-center justify-between"><span className="text-[10px] uppercase tracking-wide text-slate-400 font-semibold">Payments & wallets <Tip text="Monero balances come from monero-wallet-rpc (get_balance JSON-RPC); bobcoin from the bobcoin-consensus node. OmniCore never holds Monero keys. Both clients fail loudly when their backend is down — see omnicore-engine/src/payments.rs." /></span></div>
+              {(wallets.length > 0 ? wallets : [{ asset: 'XMR', configured: true, connected: false, address: null, balance_display: null, unlocked_display: null, error: 'preview mode — launch the desktop app for live wallet status' }, { asset: 'BOB', configured: false, connected: false, address: null, balance_display: null, unlocked_display: null, error: 'preview mode — launch the desktop app for live wallet status' }] as WalletStatusInfo[]).map((w) => (
+                <div key={w.asset} className="mt-2 text-[11px] border border-slate-800 rounded p-2">
+                  <div className="flex items-center justify-between"><span className="font-semibold text-amber-300">{w.asset}</span><span className={`text-[9px] px-1.5 py-0.5 rounded border ${w.connected ? 'bg-emerald-950 text-emerald-300 border-emerald-800' : 'bg-rose-950 text-rose-300 border-rose-800'}`}>{w.connected ? 'connected' : w.configured ? 'not reachable' : 'not configured'}</span></div>
+                  {w.connected ? <div className="mt-1 text-slate-300">Balance: <strong>{w.balance_display} {w.asset}</strong>{w.unlocked_display !== w.balance_display ? ` (spendable ${w.unlocked_display})` : ''}</div> : <div className="mt-1 text-rose-300/90">{w.error}</div>}
+                  {w.address && <div className="mt-1 font-mono text-[9px] text-slate-500 break-all" title="Your receiving address / account.">recv: {w.address}</div>}
+                </div>
+              ))}
+              {payments.length > 0 && <div className="mt-2 text-[10px] text-slate-400">{payments.length} ledger entr{payments.length === 1 ? 'y' : 'ies'} · latest: {payments[0].asset.toUpperCase()} {payments[0].status.replace('failed|', 'failed: ')}</div>}
+            </div>
             <dl className="text-xs space-y-2">
               <div><dt className="text-slate-500 text-[10px] uppercase tracking-wide">Identity <Tip text="A signed identity card (IdentityCard) binds your unified ID to your per-network accounts. Export it or share the QR payload so contacts can verify you." /></dt><dd className="font-semibold">{security.identity_name} <span className="text-slate-500 font-mono">({security.unified_id})</span> · <Pill ok={security.identity_verified}>{security.identity_verified ? 'Signature verified' : 'Unverified'}</Pill></dd><dd className="font-mono text-[11px] text-slate-400 break-all">{security.fingerprint}</dd></div>
               <div><dt className="text-slate-500 text-[10px] uppercase tracking-wide">Storage encryption</dt><dd>{security.encryption}</dd></div>
