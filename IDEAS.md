@@ -18,3 +18,24 @@ For each repo, think creatively to generate aggressive ideas for pivots, refacto
 - Make routing profiles executable presets: map each dashboard profile to a concrete MultipathRouter strategy chain and show per-message which strategy delivered it.
 - Tray v2: dynamic tray title showing connected-bridge count and paused state; per-bridge submenu toggles.
 - One-click diagnostics bundle: export Activity log + capability map + telemetry as a shareable support report.
+
+## Aggressive ideas — 2026-12-08 brainstorm (post v1.20.12, ground truth: payments proven live on regtest)
+
+**Ports & re-architecture:**
+- **WASM core**: compile `omnicore-engine` (money math, router, ledger) to WASM and drive desktop, mobile, and a web client from ONE core. Kills the parity-test tax forever — the mobile `amounts.ts` twin becomes an FFI call instead of a mirror.
+- **KMM shared payments module** (lighter than WASM): Kotlin/Swift bindings over the Rust payments core via uniffi, so iOS/Android money code stops being hand-mirrored TypeScript.
+- **Request-correlated RPC envelope**: today the mobile daemon client resolves responses FIFO because the protocol has no ids. Add an optional `id` to the envelope (echoed in responses) — backward compatible, removes the queue-ordering fragility entirely.
+- **Value-first pivot**: make the payment card THE primitive message type — a "paywalled thread" where access is a micropayment, receipts are attachments, and the conversation list doubles as a balance sheet. The messenger becomes the wallet UI, not a chat app with a pay button.
+
+**Rigs, proofs, and honesty tooling:**
+- **Bobcoin live-proof rig** (mirror of the Monero regtest rig): spin a local `bobcoin-consensus` node, prove `BobcoinClient` end-to-end — lattice block signing → `/blocks` confirmation — so the second asset gets the same live pedigree XMR now has.
+- **`scripts/rig-up.ps1`**: one-command provisioning of the whole live-payment rig (monerod --regtest, 2 wallet-rpcs, funded via generateblocks). Turns the DEPLOY.md runbook into an executable; makes "can I trust this payment code?" a 3-minute question.
+- **Honesty-pact fuzz harness**: property tests that feed wallet backends malformed/fraudulent responses (lying balances, truncated txids, 200-with-garbage) and assert every failure surfaces verbatim — a regression gate for the honesty contract itself.
+- **Malicious-node simulation**: point the rig at a stub daemon that lies about confirmations and prove the ledger never promotes a row without real evidence.
+
+**Product surface:**
+- **QR payment intents**: generate a payment request (address + amount + memo + expiry) as a QR for in-person settling; scan-to-pay from mobile; works over the existing `CreatePaymentRequest` rows.
+- **Offline deferred settlement**: queue payments when all bridges are down (the router already knows), flush on reconnect with per-payment receipts — messaging-grade store-and-forward applied to money.
+- **Per-bridge circuit breakers with visible telemetry**: exponential backoff + health score per bridge, surfaced in the tray tooltip and dashboard (Tray v2 idea above, upgraded: the tray becomes the honest-liveness dashboard).
+- **Agent-facing payment tools**: expose the daemon RPC as a tool schema (MCP-style) so assistants can draft/request payments under explicit user approval — the daemon surface is already 90% of the contract.
+- **Air-gapped signing for bobcoin keys**: QR-based PSBT-style flow so the signing key never touches a networked process — the in-memory key policy, made hardware-grade.
