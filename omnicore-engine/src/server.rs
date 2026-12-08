@@ -506,20 +506,52 @@ impl WebSocketServer {
                 reason: "amount_base must be greater than zero".to_string(),
             };
         }
-        match payments.wallet_for(asset).send(&to, amount_base, memo.as_deref()).await {
-            Ok(txid) => DaemonResponse::Ok {
+        // Ledger integration mirrors the desktop command's three-step flow
+        // (main.rs send_payment): record intent, hand to the wallet, persist
+        // the honest outcome. The ledger is OPTIONAL here — without one the
+        // send behaves exactly as before (SendPayment predates the ledger).
+        use crate::payments::PaymentStatus;
+        // Step 1: row first, so even a failed send leaves an auditable trace.
+        // Lock guard scoped to this block — never held across an await.
+        let row_id = self.ledger.as_ref().and_then(|ledger| {
+            let guard = ledger.lock().unwrap_or_else(|e| e.into_inner());
+            guard.as_ref().and_then(|db| {
+                db.insert_payment(None, &to, asset, amount_base, memo.as_deref(), &PaymentStatus::Requested, None).ok()
+            })
+        });
+        // Step 2: the actual wallet handoff (awaits freely — no locks held).
+        let outcome = match payments.wallet_for(asset).send(&to, amount_base, memo.as_deref()).await {
+            Ok(txid) => (PaymentStatus::Sent, Some(txid), None),
+            Err(e) => {
+                let msg = e.to_string();
+                (PaymentStatus::Failed(msg.clone()), None, Some(msg))
+            }
+        };
+        let (status, txid, err) = outcome;
+        // Step 3: persist the outcome. Best-effort by design — a ledger
+        // write failure must never mask or rewrite the wallet's own result.
+        if let (Some(ledger), Some(id)) = (&self.ledger, row_id) {
+            let guard = ledger.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(db) = guard.as_ref() {
+                let _ = db.update_payment_status(id, &status, txid.as_deref());
+            }
+        }
+        match (txid, err) {
+            (Some(txid), _) => DaemonResponse::Ok {
                 message: format!("Payment handed to {} wallet", asset),
                 details: Some(serde_json::json!({
                     "asset": asset.ticker(),
                     "amount_base": amount_base,
                     "to": to,
                     "txid": txid,
+                    "ledger_row_id": row_id,
                 })),
             },
-            Err(e) => DaemonResponse::Error {
+            (None, Some(e)) => DaemonResponse::Error {
                 code: 502,
                 reason: format!("Payment failed: {e}"),
             },
+            (None, None) => unreachable!("send outcome always yields txid or error"),
         }
     }
 

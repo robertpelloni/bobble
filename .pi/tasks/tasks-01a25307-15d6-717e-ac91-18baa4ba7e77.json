@@ -1,5 +1,5 @@
 {
-  "nextId": 19,
+  "nextId": 20,
   "tasks": [
     {
       "id": "1",
@@ -209,13 +209,25 @@
       "id": "18",
       "subject": "Dev-path unwrap cleanup in desktop main.rs (v1.20.11)",
       "description": "v1.20.11: eliminate the 10 rust-unwrap warnings in omnicore-ui/src/main.rs (around L534-607) — replace panicking unwraps with graceful error propagation/logging in the desktop shell so a bad DB row or poisoned mutex can't crash the UI. Scope: only the warned call sites (no style churn elsewhere). Verify: cargo check shows zero rust-unwrap findings there, full gate green, then docs + version 1.20.11 + push.",
-      "status": "in_progress",
+      "status": "completed",
       "activeForm": "Removing dev-path unwraps in main.rs",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1796734779684,
-      "updatedAt": 1796734976403
+      "updatedAt": 1796735396383
+    },
+    {
+      "id": "19",
+      "subject": "Live Monero-testnet payment-path proof (v1.20.12)",
+      "description": "v1.20.12 — the first LIVE payment-path proof, on Monero testnet (no user secrets needed): (1) obtain monero-wallet-rpc (official getmonero.org binaries or winget), (2) run monerod/wallet-rpc in --testnet mode against a public testnet node, (3) create two testnet wallets, (4) point OMNICORE_MONERO_WALLET_RPC at it and run daemon-smoke/cdp-sweep — GetWalletStatus must show REAL connected wallet data instead of 'unreachable', (5) if a testnet faucet delivers coins, run a REAL send between my two wallets through the ledger and watch Sent→Confirmed via the confirmation check; if no coins are available, prove the real error path (a genuine 'not enough money' from wallet-rpc instead of a transport error). Document results honestly in DEPLOY/HANDOFF/CHANGELOG; commit + push.",
+      "status": "in_progress",
+      "activeForm": "Proving payments live on Monero testnet",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796738412049,
+      "updatedAt": 1796739023916
     }
   ]
 }

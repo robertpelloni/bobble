@@ -2,6 +2,11 @@
 
 Document every adjustment. Track a single, global version string/date/build number sourced from a single text file (like VERSION.md) rather than hardcoding it into application logic.
 
+- 1.20.12:
+  - LIVE payment proof (2026-12-08): first real end-to-end Monero transaction through the daemon surface on a private regtest chain — wallet-rpc built and broadcast real tx `c35051bf…97e68`, the ledger recorded it (`ledger_row_id` returned by SendPayment), and CheckPaymentConfirmations promoted the row `sent → confirmed` after on-chain confirmations. Also proved the honest failure path live: real wallet error `-19: not enough outputs` surfaced verbatim as a 502 with no fabricated txid.
+  - Daemon SendPayment now records ledger rows (server.rs): mirrors the desktop command's three-step flow — insert `requested`, hand to the wallet, persist `sent`+txid or `failed`+verbatim error. Optional ledger: without one, SendPayment behaves exactly as before. Success envelope gained `ledger_row_id`.
+  - New `scripts/daemon-send.mjs` (repeatable live-payment proof, env-driven, refuses to send without `OMNICORE_SEND_TO`; `--check` mode verifies ledger rows and confirmation promotion).
+  - Envelope lessons codified: `CheckPaymentConfirmations` is a unit variant (send NO `payload` key at all — `{}` is a 400); `GetPayments` takes `payload: {}`. Regtest rig + gotchas documented in DEPLOY.md.
 - 1.20.11:
   - Desktop startup hardening (2026-12-08): the 11 `Mutex::lock().unwrap()` sites in the init/restore path (`omnicore-ui/src/main.rs` contacts/messages/routing/tor/bridges/attachments/federation/db seeding) now use `unwrap_or_else(|e| e.into_inner())` — a poisoned lock recovers its data instead of cascading a panic into a startup crash. Removes the flagged `rust-unwrap` findings in that region; test-code unwraps deliberately untouched. Full gate green (160 engine + 24 desktop + 4 mobile amount tests).
 - 1.20.10:

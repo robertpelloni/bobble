@@ -73,3 +73,56 @@ Run the complete automated test suite:
 - `omnicore-ui/icons/icon.ico` is required by tauri-build on Windows (generated from `icon.png`).
 - If `npm install` fails with `ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION` against registry.npmjs.org, install with `--registry https://registry.npmmirror.com` and rewrite the lockfile `resolved` URLs back to registry.npmjs.org (integrity hashes are registry-independent).
 - Verified: `npm run build` (tsc + Vite) passes; `cargo test --workspace` = 154 passed (v1.18.0); `cargo build -p omnicore-ui` produces `target/debug/omnicore-ui.exe`; Vite dev server serves HTTP 200 on port 1420 (allow ~7s startup).
+
+## Live Payment Rig (Monero regtest) — proven 2026-12-08, v1.20.12
+
+The payment path is proven end-to-end against a REAL monero-wallet-rpc on a
+private regtest chain ("fakechain"). Public Monero **testnet** was attempted
+first and is documented here as honestly unreachable from a filtered
+workstation network: known public testnet nodes (ditatompel :28089/:443, rino
+:28081) timed out while mainstream ports (18081, 443) answered fine, and the
+testnet network itself has few stable public nodes. The regtest rig exercises
+identical wallet-rpc code paths (real ring signatures, real blocks, real
+confirmations) minus public-network delivery.
+
+### Rig setup (all under workspace/tools/monero, outside the repo)
+
+1. Official CLI suite v0.18.4.0 from downloads.getmonero.org (win64 zip).
+2. `monerod.exe --regtest --fixed-difficulty 1 --offline --rpc-bind-ip 127.0.0.1 --disable-rpc-ban`
+   — NOTE: `--regtest` binds RPC on **18081** (mainnet port), not 28081.
+3. Two wallets via `monero-wallet-rpc.exe --daemon-address 127.0.0.1:18081
+   --rpc-bind-port 28083|28084 --disable-rpc-login --trusted-daemon
+   --allow-mismatched-daemon-version --wallet-dir <dir>` — wallets created via
+   the `create_wallet` JSON-RPC method (wallet-rpc has NO --generate-new-wallet
+   flag; that is wallet-cli only).
+   - `--allow-mismatched-daemon-version` is REQUIRED: fakechain's collapsed
+     hard-fork table (v16 @ height 1) trips wallet2's fork-version check
+     ("Unexpected hard fork version v16 at height 1") — upstream monero issue
+     #8600, fixed by this flag.
+   - Wallets run WITHOUT `--testnet` (fakechain uses mainnet address format).
+4. Fund: `generateblocks` on the daemon mines instantly to a wallet address.
+   Coinbase unlock is 60 blocks; ring size 16 needs >=17 mature outputs before
+   a send succeeds (otherwise the honest `error -19: not enough outputs`).
+5. Point OmniCore at a wallet: `OMNICORE_MONERO_WALLET_RPC=http://127.0.0.1:28083/json_rpc`
+   (the `/json_rpc` path is REQUIRED — the client posts to the URL verbatim).
+6. Proof scripts: `node scripts/daemon-smoke.mjs` (read-only surface) then
+   `OMNICORE_SEND_TO=<addr> node scripts/daemon-send.mjs` (real send; refuses
+   without the env var) and `node scripts/daemon-send.mjs --check` (ledger +
+   confirmation verification). Wallets must be `refresh`ed between mining and
+   confirmation checks or the observer reports stale confirmation counts.
+
+### Proven live (2026-12-08)
+
+- GetWalletStatus: `connected:true`, real address, real balances.
+- SendPayment: real txids `9cd2d7c9…707664` and `c35051bf…97e68` broadcast.
+- Honest failure path: real wallet `error -19` surfaced verbatim as 502.
+- Ledger row written by the daemon SendPayment (`ledger_row_id:7`) and
+  promoted `sent → confirmed` by CheckPaymentConfirmations after 10+ confs.
+
+### Windows launch gotchas (hit live)
+
+- PowerShell `Start-Process` fails with a `Home`/`HOME` dictionary error when
+  git-bash exported `HOME` — `Remove-Item Env:HOME` first.
+- `--password ''` is rejected by PowerShell argument validation; use `--password=`.
+- A running `omnicore-ui.exe` locks the binary: `cargo build` fails with
+  "Access is denied (os error 5)" — kill the app before rebuilding.

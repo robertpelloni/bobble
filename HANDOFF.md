@@ -338,3 +338,15 @@ Coordinator identity: **[pi coding agent in C:/Users/hyper/workspace/bobble on t
 - Gate: full `omnicore.ps1 test` green (160 engine + 24 desktop + 4 mobile amount tests).
 
 **Still blocked on the user (unchanged):** Matrix credentials (Milestone 8), monero-wallet-rpc + staged wallet (first real payment), GitHub Actions billing, muse.ai re-login + Edge `--remote-debugging-port=9222`. Tier-3 backlog is now essentially empty — the repo's remaining roadmap items all sit behind those four inputs.
+
+## Session 2026-12-08 (v1.20.12) — [pi coding agent in C:\Users\hyper\workspace\bobble] — FIRST LIVE PAYMENT PROOF (Monero regtest)
+
+**The milestone the roadmap called "no live proof": partially closed, honestly scoped.** A real Monero transaction ran end-to-end through the daemon surface on a private regtest chain: wallet-rpc built+broadcast tx `c35051bf…97e68` (and `9cd2d7c9…707664` before it), the shared ledger recorded it, and CheckPaymentConfirmations promoted the row `sent → confirmed` after real on-chain confirmations. The honest failure path is proven too: real wallet `error -19: not enough outputs` surfaced verbatim as 502 (no fabricated txid) — the honesty contract held under live conditions.
+
+**Scope honesty:** this is a private regtest ("fakechain") chain, NOT public testnet and NOT mainnet. Public testnet was attempted first: known nodes (ditatompel :28089 + :443, rino :28081) all unreachable from this workstation while ports 18081/443 answered fine elsewhere — the testnet network simply has few stable public nodes. The rig exercises identical wallet-rpc code paths (real crypto, real blocks) minus public delivery. Mainnet proof still needs the user's staged wallet.
+
+**Code change:** daemon `SendPayment` (omnicore-engine/src/server.rs) now records ledger rows like the desktop command (insert requested → send → update sent/failed), returning `ledger_row_id`. Found by live testing: the send worked but left no ledger row. Optional ledger — without one, behavior unchanged. 160 engine tests green.
+
+**Rig + gotchas (full runbook in DEPLOY.md "Live Payment Rig"):** official Monero v0.18.4.0 suite in workspace/tools/monero; monerod `--regtest` binds RPC on 18081 (NOT 28081); wallet-rpc needs `--allow-mismatched-daemon-version` (upstream #8600) and has no `--generate-new-wallet` (use `create_wallet` RPC); sends need >=17 mature outputs for ring size 16; `OMNICORE_MONERO_WALLET_RPC` needs the `/json_rpc` path; envelope gotcha: unit variants take NO payload key. Repeatable proof: `scripts/daemon-smoke.mjs` + `scripts/daemon-send.mjs [--check]`.
+
+**Still blocked on the user (unchanged):** Matrix credentials (Milestone 8), a staged mainnet wallet (mainnet payment proof), GitHub Actions billing, muse.ai re-login + Edge CDP flag.

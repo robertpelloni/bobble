@@ -6,7 +6,7 @@
     "frontendDist": "./ui/dist"
   },
   "identifier": "com.omnicore.ui",
-  "version": "1.20.11",
+  "version": "1.20.12",
   "app": {
     "windows": [
       {
