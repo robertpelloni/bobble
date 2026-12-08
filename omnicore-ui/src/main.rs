@@ -946,6 +946,12 @@ async fn init_engine(app: AppHandle, state: State<'_, AppState>) -> Result<Strin
     let router_arc = std::sync::Arc::new(router);
     *state.router.write().await = Some(router_arc.clone());
     daemon.set_router(router_arc);
+    // Attach the payment manager too: without it, GetWalletStatus /
+    // SendPayment / CheckPaymentConfirmations RPCs would 503 for mobile
+    // clients — found live by scripts/daemon-smoke.mjs in the v1.20.7
+    // audit (the ledger was shared but the wallets were not).
+    let (payments_mgr, _) = build_payment_manager()?;
+    daemon.set_payments(std::sync::Arc::new(payments_mgr));
     daemon.register_session(DESKTOP_SESSION_ID, "desktop_ui", now_epoch()).await;
     let server_clone = daemon.clone();
     drop(daemon);
