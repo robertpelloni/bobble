@@ -2135,7 +2135,6 @@ mod tests {
     /// transport exists — routing-behaviour tests need a working
     /// transport, and the mock is the honest way to get one).
     async fn build_mock_router(candidates: &[omnicore_engine::models::ProtocolKind]) -> omnicore_engine::router::MultipathRouter {
-        use omnicore_engine::bridge::ProtocolBridge as _;
         use omnicore_engine::bridges::*;
         use omnicore_engine::models::ProtocolKind as P;
         let mut registry = omnicore_engine::router::BridgeRegistry::new();

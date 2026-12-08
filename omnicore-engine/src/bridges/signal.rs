@@ -83,9 +83,14 @@ impl ProtocolBridge for SignalBridge {
         #[cfg(not(unix))]
         {
             self.connected = false;
+            // Name the configured socket path in the error: on Windows the
+            // field would otherwise be unread (dead_code) and the operator
+            // gains nothing from a generic refusal.
             return Err(anyhow::anyhow!(
-                "signald Unix sockets are not supported on this platform and the Signal \
-                 bridge has no other live transport (mock transport: SignalBridge::new_mock())"
+                "signald at {} uses Unix sockets, which are not supported on this \
+                 platform, and the Signal bridge has no other live transport \
+                 (mock transport: SignalBridge::new_mock())",
+                self.socket_path
             ));
         }
 

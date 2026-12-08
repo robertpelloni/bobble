@@ -6,3 +6,6 @@ node_modules/
 **/node_modules/
 dist/
 .expo/
+# Regenerable SQLCipher test scratch (tests wipe these at start; not documentation databases)
+omnicore-engine/test_*.db
+test_*.db

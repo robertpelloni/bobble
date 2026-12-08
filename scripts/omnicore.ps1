@@ -62,6 +62,10 @@ switch ($Command) {
     Set-OpenSslIfNeeded
     $prevEAP = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     Push-Location omnicore-ui/ui; try { npm run build; if ($LASTEXITCODE -ne 0) { throw 'frontend build failed' } } finally { Pop-Location; $ErrorActionPreference = $prevEAP }
+    # Mobile typecheck added v1.20.3: the gate previously ran only frontend +
+    # cargo, so mobile type errors could land unnoticed. Invokes tsc via node
+    # directly — npx from a node_modules-only cwd fails to resolve its own CLI.
+    Push-Location omnicore-mobile; try { node node_modules/typescript/bin/tsc --noEmit; if ($LASTEXITCODE -ne 0) { throw 'mobile typecheck failed' } } finally { Pop-Location }
     Invoke-BelowNormal 'cargo' @('test', '--workspace')
     Write-Host '=== All OmniCore tests passed ==='
   }

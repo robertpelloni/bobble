@@ -5,25 +5,25 @@
       "id": "1",
       "subject": "Repo sync & branch reconciliation (fetch, merge, catch-up)",
       "description": "git fetch --all --tags on bobble; verify main == origin/main; reconcile jules-* and dependabot branches (forward merge if unique work, reverse merge main into active feature branches); verify working tree clean; check .gitignore doesn't exclude memory/docs/dbs.",
-      "status": "in_progress",
+      "status": "completed",
       "activeForm": "Syncing repo and reconciling branches",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1796691480948,
-      "updatedAt": 1796691535620
+      "updatedAt": 1796691982564
     },
     {
       "id": "2",
       "subject": "Full test & build verification (engine, UI, mobile)",
       "description": "Run cargo test --workspace with OPENSSL_DIR set; npm run build in omnicore-ui/ui; npx tsc --noEmit in omnicore-mobile. Throttle builds to BelowNormal priority. Record results.",
-      "status": "pending",
+      "status": "in_progress",
       "activeForm": "Running tests and builds",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1796691480961,
-      "updatedAt": 1796691480961
+      "updatedAt": 1796691982587
     },
     {
       "id": "3",
