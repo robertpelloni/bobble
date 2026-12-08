@@ -1,5 +1,5 @@
 {
-  "nextId": 16,
+  "nextId": 17,
   "tasks": [
     {
       "id": "1",
@@ -89,13 +89,13 @@
       "id": "8",
       "subject": "Process hardening: repeatable smoke-audit script + launcher action",
       "description": "Codify the E2E audit checks from v1.20.4 into a repeatable scripts/e2e-audit.mjs: daemon JSON-RPC envelope probe (GetStatus/SubscribeEvents/SendMessage/SyncFederation with honest-502 expectation), Vite UI reachability, version consistency across the 7 version files. Wire into omnicore.ps1/omnicore.sh as an 'audit' action. Process hardening per the directive.",
-      "status": "pending",
+      "status": "completed",
       "activeForm": "Building repeatable E2E smoke-audit script",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1796701724210,
-      "updatedAt": 1796701724210
+      "updatedAt": 1796725096776
     },
     {
       "id": "9",
@@ -173,13 +173,25 @@
       "id": "15",
       "subject": "Live daemon payment RPC smoke + repeatable script (v1.20.7 audit)",
       "description": "Run the real desktop daemon (throttled build/run) and exercise the ws://127.0.0.1:18765 JSON-RPC surface end-to-end: GetStatus, GetWalletStatus (expect honest backend errors without wallet backends), GetPayments, CreatePaymentRequest with a [QA-AUDIT-TEST] memo, CheckPaymentConfirmations. Verify serde envelopes verbatim. Codify as a repeatable script scripts/daemon-smoke.mjs (resolves parked task #8). Log findings to HANDOFF; commit + push.",
-      "status": "in_progress",
+      "status": "completed",
       "activeForm": "Running live daemon payment RPC smoke",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1796721041625,
-      "updatedAt": 1796721915134
+      "updatedAt": 1796725096763
+    },
+    {
+      "id": "16",
+      "subject": "CDP sweep of v1.20.8 payments UI (audit Phase 2-3)",
+      "description": "Exhaustive-testing phase on the live v1.20.8 app via WebView2 CDP :9223: enable Runtime/Log/Network telemetry, exercise the new payments surfaces (Payments & wallets panel render, Pay/Request form validation + happy path with [QA-AUDIT-TEST] payloads, Check confirmations button, notice rendering), capture console errors/failed requests verbatim, verify no fabricated balances anywhere. Report findings; fix anything broken; commit + push.",
+      "status": "in_progress",
+      "activeForm": "Sweeping v1.20.8 UI via CDP",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796725096789,
+      "updatedAt": 1796725117180
     }
   ]
 }
