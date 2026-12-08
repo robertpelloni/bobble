@@ -2,4 +2,7 @@ target/
 omnicore-engine/target/
 **/target/
 omnicore-engine/target
-Cargo.lock
+node_modules/
+**/node_modules/
+dist/
+.expo/
