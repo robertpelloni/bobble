@@ -165,6 +165,17 @@ pub struct WalletBalance {
     pub unlocked_base: u64,
 }
 
+/// What the chain currently says about a previously sent txid. Drives the
+/// ledger transition Sent -> Confirmed; `Pending` keeps the row as Sent and
+/// carries a human detail (e.g. "3/10 confirmations") for the UI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "lowercase")]
+pub enum TxObservation {
+    Confirmed,
+    Pending { detail: String },
+    NotFound,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum PaymentError {
     #[error("wallet backend unreachable at {0}: {1}")]
@@ -193,6 +204,9 @@ pub trait WalletClient: Send + Sync {
     /// Hand `amount_base` to the backend for delivery to `to`. Returns the
     /// txid (XMR) or block hash (BOB) only when the backend accepted it.
     async fn send(&self, to: &str, amount_base: u64, memo: Option<&str>) -> Result<String, PaymentError>;
+    /// Look up a previously returned txid in the chain. Honesty contract:
+    /// `NotFound` stays honest — a txid we can't see is never "confirmed".
+    async fn observe_tx(&self, txid: &str) -> Result<TxObservation, PaymentError>;
 }
 
 /// Format base units for display: `41250000` XMR base -> "0.00004125".
@@ -385,6 +399,45 @@ impl WalletClient for MoneroWalletClient {
             .map(|s| s.to_string())
             .ok_or_else(|| PaymentError::InvalidResponse("transfer: missing tx_hash".into()))
     }
+
+    async fn observe_tx(&self, txid: &str) -> Result<TxObservation, PaymentError> {
+        if self.mock {
+            // Mock chains have no pending state; a mock txid settles at once.
+            return Ok(TxObservation::Confirmed);
+        }
+        // `get_transfers` lists outgoing txs in `out` (mined) and
+        // `pending`/`pool` (unmined). Matching the txid across those buckets
+        // is the only honest confirmation source — balance deltas lie.
+        let result = self
+            .rpc("get_transfers", serde_json::json!({ "out": true, "pending": true, "pool": true }))
+            .await?;
+        Ok(classify_monero_transfers(&result, txid))
+    }
+}
+
+/// Pure classifier over a `get_transfers` result: 10 blocks = confirmed
+/// (Monero's usual exchange-grade depth). Extracted for testability.
+pub fn classify_monero_transfers(result: &serde_json::Value, txid: &str) -> TxObservation {
+    const CONFIRMATIONS_NEEDED: i64 = 10;
+    for bucket in ["out", "pending", "pool"] {
+        if let Some(rows) = result.get(bucket).and_then(|v| v.as_array()) {
+            for row in rows {
+                if row.get("txid").and_then(|v| v.as_str()) != Some(txid) {
+                    continue;
+                }
+                let confirmations = row.get("confirmations").and_then(|v| v.as_i64()).unwrap_or(0);
+                return if confirmations >= CONFIRMATIONS_NEEDED {
+                    TxObservation::Confirmed
+                } else {
+                    TxObservation::Pending {
+                        detail: format!("{confirmations}/{CONFIRMATIONS_NEEDED} confirmations"),
+                    }
+                };
+            }
+        }
+    }
+    // Not in any bucket: either wrong txid or pruned wallet — never guess.
+    TxObservation::NotFound
 }
 
 // ---------------------------------------------------------------------------
@@ -717,6 +770,50 @@ impl WalletClient for BobcoinClient {
         // The ledger txid for bobcoin is the block hash itself.
         Ok(block.hash)
     }
+
+    async fn observe_tx(&self, txid: &str) -> Result<TxObservation, PaymentError> {
+        if self.mock {
+            return Ok(TxObservation::Confirmed);
+        }
+        // The node keeps the whole lattice chain at /blocks; a block hash
+        // present there is final (no reorgs in bobcoin consensus).
+        let url = format!("{}/blocks", self.endpoint);
+        let resp = self
+            .http
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| PaymentError::Unreachable(self.endpoint.clone(), e.to_string()))?;
+        if !resp.status().is_success() {
+            return Err(PaymentError::Rpc {
+                code: resp.status().as_u16() as i64,
+                message: "blocks query rejected".into(),
+            });
+        }
+        let blocks: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| PaymentError::InvalidResponse(e.to_string()))?;
+        Ok(bobcoin_observe_blocks(&blocks, txid))
+    }
+}
+
+/// Pure classifier over the `/blocks` chain: present = confirmed (bobcoin
+/// has no reorg depth), absent = NotFound. Extracted for testability.
+pub fn bobcoin_observe_blocks(blocks: &serde_json::Value, hash: &str) -> TxObservation {
+    let rows = match blocks {
+        serde_json::Value::Array(rows) => Some(rows.as_slice()),
+        other => other.get("blocks").and_then(|v| v.as_array()).map(|v| v.as_slice()),
+    };
+    match rows {
+        Some(rows) if rows.iter().any(|b| b.get("hash").and_then(|v| v.as_str()) == Some(hash)) => {
+            TxObservation::Confirmed
+        }
+        Some(_) => TxObservation::NotFound,
+        // Malformed body: surface as NotFound is wrong — that would imply
+        // the chain ran; report the parse failure honestly instead.
+        None => TxObservation::Pending { detail: "node returned an unrecognized blocks shape".into() },
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -781,6 +878,11 @@ impl WalletClient for MockWalletClient {
         b.unlocked_base -= amount_base;
         Ok(format!("mock_tx_{to}_{amount_base}"))
     }
+
+    async fn observe_tx(&self, _txid: &str) -> Result<TxObservation, PaymentError> {
+        // Mock chains have no pending state; mock txids settle at once.
+        Ok(TxObservation::Confirmed)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -822,6 +924,10 @@ impl WalletClient for UnconfiguredWallet {
     }
 
     async fn send(&self, _to: &str, _amount_base: u64, _memo: Option<&str>) -> Result<String, PaymentError> {
+        Err(PaymentError::InvalidInput(self.hint.clone()))
+    }
+
+    async fn observe_tx(&self, _txid: &str) -> Result<TxObservation, PaymentError> {
         Err(PaymentError::InvalidInput(self.hint.clone()))
     }
 }
@@ -903,6 +1009,79 @@ impl PaymentManager {
             created_at: now,
             updated_at: now,
         })
+    }
+
+    /// Confirmation polling: walk every `sent` ledger row and advance it to
+    /// `Confirmed` when its txid is observed confirmed on-chain. `Pending`
+    /// rows keep their Sent status (the detail is reported, not persisted —
+    /// status churn for intermediate confirmation counts would just bloat
+    /// the ledger). Returns one human summary line per checked row so the
+    /// caller can push honest activity notes.
+    ///
+    /// Split into plan (awaits, touches no DB) + apply (sync DB writes) so
+    /// embedders holding a non-Send DB lock can call the phases inside
+    /// scoped blocks without holding the guard across `.await` — the same
+    /// Send-safety shape as the desktop payment commands.
+    pub async fn plan_advances(
+        &self,
+        rows: &[crate::payments::PaymentRecord],
+    ) -> (Vec<(i64, PaymentStatus)>, Vec<String>) {
+        let mut updates = Vec::new();
+        let mut notes = Vec::new();
+        for row in rows {
+            if row.status != PaymentStatus::Sent {
+                continue;
+            }
+            let Some(txid) = row.txid.as_deref() else {
+                continue;
+            };
+            let note_prefix = format!("payment #{} ({} {})", row.id, format_amount(row.amount_base, row.asset), row.asset.ticker());
+            match self.client_for(row.asset).observe_tx(txid).await {
+                Ok(TxObservation::Confirmed) => {
+                    updates.push((row.id, PaymentStatus::Confirmed));
+                    notes.push(format!("{note_prefix} confirmed (txid {txid})"));
+                }
+                Ok(TxObservation::Pending { detail }) => {
+                    notes.push(format!("{note_prefix} still pending: {detail}"));
+                }
+                Ok(TxObservation::NotFound) => {
+                    // Honest non-guess: the txid isn't observable right now
+                    // (pruned wallet, wrong node, too old). Say so.
+                    notes.push(format!("{note_prefix} txid {txid} not found by wallet backend"));
+                }
+                Err(e) => {
+                    notes.push(format!("{note_prefix} confirmation check failed: {e}"));
+                }
+            }
+        }
+        (updates, notes)
+    }
+
+    /// Sync phase of confirmation polling: persist planned status updates.
+    pub fn apply_advances(
+        &self,
+        db: &crate::db::Database,
+        updates: &[(i64, PaymentStatus)],
+    ) -> Result<(), PaymentError> {
+        for (id, status) in updates {
+            db.update_payment_status(*id, status, None)
+                .map_err(|e| PaymentError::Ledger(e.to_string()))?;
+        }
+        Ok(())
+    }
+
+    /// Convenience wrapper for callers that own their `&Database` freely
+    /// (tests, engine-side tools). Tauri commands use plan/apply directly.
+    pub async fn advance_statuses(
+        &self,
+        db: &crate::db::Database,
+    ) -> Result<Vec<String>, PaymentError> {
+        let rows = db
+            .list_payments(None)
+            .map_err(|e| PaymentError::Ledger(e.to_string()))?;
+        let (updates, notes) = self.plan_advances(&rows).await;
+        self.apply_advances(db, &updates)?;
+        Ok(notes)
     }
 }
 
@@ -1053,5 +1232,71 @@ mod tests {
         ] {
             assert_eq!(PaymentStatus::from_db(&s.to_db()), s);
         }
+    }
+
+    // Confirmation polling: pure classifiers (no backend needed) + the
+    // ledger transition. The classifiers must never promote a txid that
+    // the chain data doesn't show — NotFound stays NotFound.
+    #[test]
+    fn test_classify_monero_transfers_buckets() {
+        let j = serde_json::json!({
+            "out": [
+                {"txid": "txA", "confirmations": 12},
+                {"txid": "txB", "confirmations": 3}
+            ],
+            "pending": [{"txid": "txC", "confirmations": 0}],
+            "pool": []
+        });
+        assert_eq!(classify_monero_transfers(&j, "txA"), TxObservation::Confirmed);
+        assert_eq!(
+            classify_monero_transfers(&j, "txB"),
+            TxObservation::Pending { detail: "3/10 confirmations".into() }
+        );
+        assert_eq!(
+            classify_monero_transfers(&j, "txC"),
+            TxObservation::Pending { detail: "0/10 confirmations".into() }
+        );
+        assert_eq!(classify_monero_transfers(&j, "txZ"), TxObservation::NotFound);
+    }
+
+    #[test]
+    fn test_bobcoin_observe_blocks_shapes() {
+        let arr = serde_json::json!([
+            {"hash": "aaa"},
+            {"hash": "bbb"}
+        ]);
+        assert_eq!(bobcoin_observe_blocks(&arr, "bbb"), TxObservation::Confirmed);
+        assert_eq!(bobcoin_observe_blocks(&arr, "ccc"), TxObservation::NotFound);
+        // Wrapped shape also accepted.
+        let wrapped = serde_json::json!({"blocks": [{"hash": "bbb"}]});
+        assert_eq!(bobcoin_observe_blocks(&wrapped, "bbb"), TxObservation::Confirmed);
+    }
+
+    #[tokio::test]
+    async fn test_advance_statuses_promotes_confirmed_sent_rows() {
+        // Same scratch-DB convention as the other ledger tests here.
+        let db = Database::init("test_payments_confirm.db", "test-key").unwrap();
+        let manager = PaymentManager::new(
+            Box::new(MockWalletClient::new(Asset::Monero)),
+            Box::new(MockWalletClient::new(Asset::Bobcoin)),
+        );
+        // A sent row (mock txids observe as Confirmed) and a failed row
+        // that must be left alone.
+        let sent_id = db
+            .insert_payment(None, "Alice", Asset::Monero, 1_000_000_000_000, None, &PaymentStatus::Sent, Some("txA"))
+            .unwrap();
+        let failed_id = db
+            .insert_payment(None, "Bob", Asset::Bobcoin, 5, None, &PaymentStatus::Failed("boom".into()), None)
+            .unwrap();
+
+        let notes = manager.advance_statuses(&db).await.unwrap();
+        assert_eq!(notes.len(), 1, "only sent rows are polled: {notes:?}");
+        assert!(notes[0].contains("confirmed"), "note reports the promotion: {notes:?}");
+
+        let rows = db.list_payments(None).unwrap();
+        let sent_row = rows.iter().find(|r| r.id == sent_id).unwrap();
+        assert_eq!(sent_row.status, PaymentStatus::Confirmed);
+        let failed_row = rows.iter().find(|r| r.id == failed_id).unwrap();
+        assert_eq!(failed_row.status, PaymentStatus::Failed("boom".into()));
     }
 }

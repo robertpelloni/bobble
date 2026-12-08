@@ -580,6 +580,14 @@ export default function App() {
                 </div>
               ))}
               {payments.length > 0 && <div className="mt-2 text-[10px] text-slate-400">{payments.length} ledger entr{payments.length === 1 ? 'y' : 'ies'} · latest: {payments[0].asset.toUpperCase()} {payments[0].status.replace('failed|', 'failed: ')}</div>}
+              <button type="button" onClick={() => {
+                if (!isTauri) { setNotice('Confirmation check (preview): launch the desktop app to poll real wallet backends.'); return; }
+                invoke('check_payment_confirmations').then((r) => {
+                  const notes = r as string[];
+                  setNotice(notes.length ? `Confirmation check: ${notes.join(' · ')}` : 'Confirmation check: no sent payments awaiting confirmation.');
+                  refreshPayments();
+                }).catch((e) => setNotice(`Confirmation check failed: ${e}`));
+              }} className="mt-2 w-full px-2 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded text-[11px] font-semibold" title="Poll the wallet backends for every sent-but-unconfirmed payment (XMR via get_transfers, bobcoin via the lattice /blocks chain) and advance ledger rows to Confirmed when their txid is observed on-chain. Pending rows stay Sent with the confirmation depth reported; txids the backend cannot see are reported as not found — never guessed.">Check confirmations</button>
             </div>
             <dl className="text-xs space-y-2">
               <div><dt className="text-slate-500 text-[10px] uppercase tracking-wide">Identity <Tip text="A signed identity card (IdentityCard) binds your unified ID to your per-network accounts. Export it or share the QR payload so contacts can verify you." /></dt><dd className="font-semibold">{security.identity_name} <span className="text-slate-500 font-mono">({security.unified_id})</span> · <Pill ok={security.identity_verified}>{security.identity_verified ? 'Signature verified' : 'Unverified'}</Pill></dd><dd className="font-mono text-[11px] text-slate-400 break-all">{security.fingerprint}</dd></div>

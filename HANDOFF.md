@@ -263,3 +263,17 @@ Coordinator identity: **[pi coding agent in C:/Users/hyper/workspace/bobble on t
 **Gotchas learned this session:** (1) `Box<dyn WalletClient>` method calls do NOT need the trait in scope — 4 unused-import warnings before the compiler made the point; (2) tests in main.rs `mod tests` need explicit `use super::{fn}` for root-level helpers (`use super::state::*` alone is not enough); (3) desktop payment commands must never hold a Mutex across `.await` (create_payment_request early-returns) or call `block_on` in async (send_payment is `async fn`); (4) `UnconfiguredWallet` lives in the ENGINE, not the UI crate — avoids the UI needing async-trait.
 
 **Still blocked on the user (unchanged + payments):** Matrix/test-bridge credentials for Milestone 8 (the product has never delivered a real message), a local monero-wallet-rpc instance + staged wallet for the FIRST REAL PAYMENT proof (runbook in DEPLOY.md), GitHub Actions billing lock, muse.ai re-login (thread f49f1da3), tray glance.
+
+## Session 2026-12-07 (v1.20.6) — [pi coding agent in C:\Users\hyper\workspace\bobble] — Payment confirmation polling
+
+**Shipped:** ledger rows now advance `Sent → Confirmed` against real chain data (Milestone 9 hardening).
+
+- **Engine (payments.rs):** `WalletClient::observe_tx` on all four impls — Monero `get_transfers` (out/pending/pool buckets, 10-block depth), bobcoin lattice `/blocks` (present = final, no reorgs), mocks settle immediately, unconfigured fails with setup hint. Pure classifiers `classify_monero_transfers` / `bobcoin_observe_blocks` extracted + unit-tested. Honesty preserved: unobservable txid ⇒ `NotFound`, never guessed confirmed.
+- **Send-safety shape:** `PaymentManager::plan_advances` (awaits, no DB) + `apply_advances` (sync DB) so the desktop `check_payment_confirmations` command holds no std Mutex guard across `.await`; `advance_statuses` wrapper for engine callers. NOTE for successors: pi-lens `rust-lock-held-across-await` misfires on ALL of these (L2031) and on the federation fns (L1595/1627/1662/1680) — those hold tokio `Mutex` guards (Send by design) or scope std guards to blocks; `cargo check`'s Tauri Send bound is the authority (E0277 would fire otherwise). Don't "fix" these; the rule can't see scope boundaries.
+- **UI:** "Check confirmations" button in Payments & wallets panel; every checked row lands in Activity (`PAYMENT_CONFIRM_CHECK`) verbatim. MANUAL.md mirrored.
+- **Gate:** 157 engine (13 payments) + 24 desktop tests green, frontend build green, `omnicore.ps1 test` all passed.
+- **Merge audit this cycle:** all feature branches (local `dependabot-npm-merge-placeholder`, `jules-*`, 3 remote dependabot branches) fully merged into main — zero unique commits; no submodules.
+
+**Also learned (session infra):** the edit tool's payload mangled `&` to `¬` once — when a replacement keeps coming back "identical", switch to PowerShell `Get-Content/-replace/Set-Content` with pure-ASCII targets (e.g. `notes.iter()` instead of `¬es`). Read coverage is lost at compaction boundaries: `read` the target slice before `edit` again.
+
+**Still blocked on the user (unchanged):** live bridge credentials (Milestone 8 — the product has never delivered a real message), monero-wallet-rpc + staged wallet for first real payment proof (runbook in DEPLOY.md), GitHub Actions billing lock, muse.ai re-login (thread f49f1da3), tray glance. Next implementable without user input: mobile payments UI over the daemon RPC, daemon-side ledger persistence.

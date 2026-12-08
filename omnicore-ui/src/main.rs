@@ -2030,6 +2030,36 @@ async fn get_payments(
     db.list_payments(thread_id).map_err(|e| e.to_string())
 }
 
+/// Confirmation polling driver. Uses the plan/await/apply split so the
+/// std Mutex guards are never held across `.await` (Send-safety — see
+/// send_payment for the same shape). Returns one honest activity line per
+/// checked row: confirmed / still pending / not found / check failed.
+#[tauri::command]
+async fn check_payment_confirmations(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    let (mgr, _) = build_payment_manager()?;
+    // Phase 1 (scoped lock): snapshot the ledger's sent rows.
+    let rows = {
+        let db_guard = state.db.lock().unwrap();
+        let db = db_guard.as_ref().ok_or("database not open — call init_engine first")?;
+        db.list_payments(None).map_err(|e| e.to_string())?
+    };
+    // Phase 2 (no locks): ask the wallet backends about each txid.
+    let (updates, notes) = mgr.plan_advances(&rows).await;
+    // Phase 3 (scoped lock): persist the promotions + activity notes.
+    {
+        let db_guard = state.db.lock().unwrap();
+        let db = db_guard.as_ref().ok_or("database not open — call init_engine first")?;
+        mgr.apply_advances(db, &updates).map_err(|e| e.to_string())?;
+    }
+    for note in notes.iter() {
+        push_activity(&state, "PAYMENT_CONFIRM_CHECK", note.clone());
+    }
+    if notes.is_empty() {
+        push_activity(&state, "PAYMENT_CONFIRM_CHECK", "No sent payments awaiting confirmation.".to_string());
+    }
+    Ok(notes)
+}
+
 /// Record a payment REQUEST (asking someone to pay you). No wallet
 /// interaction: the row lives in the ledger with status `requested`.
 #[tauri::command]
@@ -2273,6 +2303,7 @@ fn main() {
             get_payments,
             create_payment_request,
             send_payment,
+            check_payment_confirmations,
             get_daemon_status,
             subscribe_daemon_events,
             quit_app

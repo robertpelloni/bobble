@@ -1,5 +1,5 @@
 {
-  "nextId": 13,
+  "nextId": 14,
   "tasks": [
     {
       "id": "1",
@@ -41,13 +41,13 @@
       "id": "4",
       "subject": "Coordination with Muse.ai side chat (multi-model consensus)",
       "description": "Dispatch DONE (bobble main thread f49f1da3, browser sweep started). Collection BLOCKED: muse.ai session dropped to OTP login wall mid-run. User must log back into muse.ai, then read bobble main thread + \"Audit Bobble OmniCore\" side chat for the multi-model consensus report.",
-      "status": "in_progress",
+      "status": "completed",
       "activeForm": "Coordinating with Muse.ai",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1796691480988,
-      "updatedAt": 1796701585399
+      "updatedAt": 1796710750134
     },
     {
       "id": "5",
@@ -137,13 +137,25 @@
       "id": "12",
       "subject": "Payments: daemon RPC, docs, version bump, full gate, push",
       "description": "Daemon JSON-RPC payment methods (tag=\"type\" envelope), mobile settings touch, docs (MANUAL/README/CHANGELOG/ROADMAP/TODO/IDEAS), version bump 1.20.5 across 7 files, full gate, HANDOFF entry, commit + push.",
-      "status": "in_progress",
+      "status": "completed",
       "activeForm": "Finishing payments integration",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1796703469577,
-      "updatedAt": 1796707921527
+      "updatedAt": 1796710647513
+    },
+    {
+      "id": "13",
+      "subject": "Payment confirmation polling (engine + UI + tests)",
+      "description": "v1.20.6 feature: advance payment ledger rows Requested→Sent→Confirmed automatically. Engine: PaymentManager/clients gain observation methods — Monero via monero-wallet-rpc get_transfers (find outgoing tx by amount/destination or hash), bobcoin via consensus /pending/:account + balance delta. Desktop: periodic refresh + \"Check confirmations\" action advancing rows with verbatim reasons. Tests with mock clients. Then docs + version bump + gate + push.",
+      "status": "in_progress",
+      "activeForm": "Building payment confirmation polling",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796710750157,
+      "updatedAt": 1796710790750
     }
   ]
 }

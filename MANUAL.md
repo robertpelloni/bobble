@@ -33,7 +33,10 @@ button next to Attach:
   point. Memos stay in the local ledger (Monero has no on-chain memo).
 - The **Payments & wallets** panel under Security & privacy shows live
   balances and receiving addresses per asset, with connected/not-reachable/
-  not-configured states spelled out.
+  not-configured states spelled out. Its **Check confirmations** button
+  polls the wallet backends and advances sent payments to Confirmed once
+  their txid is seen on-chain (Monero needs 10 confirmations); pending
+  depths and not-found txids are reported honestly, never guessed.
 - Payments are irreversible — double-check the recipient address.
 
 ## Persistence

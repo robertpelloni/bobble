@@ -2,6 +2,12 @@
 
 Document every adjustment. Track a single, global version string/date/build number sourced from a single text file (like VERSION.md) rather than hardcoding it into application logic.
 
+- 1.20.6:
+  - Payment confirmation polling (2026-12-07): ledger rows now advance `Sent → Confirmed` automatically against real chain data. New `WalletClient::observe_tx` on all four wallet implementations: Monero via `get_transfers` (out/pending/pool buckets, 10-block confirmation depth), bobcoin via the lattice `/blocks` chain (present = final; bobcoin has no reorg depth), mocks settle immediately, unconfigured wallets fail with their setup hint.
+  - Pure, unit-tested classifiers (`classify_monero_transfers`, `bobcoin_observe_blocks`) extracted so observation logic is verifiable without a backend. Honesty contract preserved: a txid the backend cannot see reports `NotFound` — never guessed confirmed.
+  - `PaymentManager::plan_advances` / `apply_advances` split: the await phase touches no DB, the DB phase is sync — so the desktop holds no `Mutex` guard across `.await` (same Send-safety shape as the other payment commands). `advance_statuses` convenience wrapper for engine-side callers.
+  - Desktop UI: **Check confirmations** button in the Payments & wallets panel; every checked row lands in the Activity feed verbatim (confirmed / still pending with depth / not found / check failed).
+  - Verified: 13 payments tests (3 new) + 157 engine tests + 24 desktop tests green; frontend build green.
 - 1.20.5:
   - Payments are in the messenger: Monero (XMR) and bobcoin (BOB) value transfer wired into conversations and the daemon (2026-12-07). New engine module `payments.rs`: `PaymentManager`, `MoneroWalletClient` (real monero-wallet-rpc JSON-RPC — OmniCore never holds Monero keys), `BobcoinClient` (constructs and Ed25519-signs lattice `send` blocks locally per bobcoin-consensus Lattice.js rules incl. demurrage; EXPERIMENTAL — bobcoin has no live chain or economic value), `MockWalletClient` + `UnconfiguredWallet` (honest setup hints). Honesty contract mirrors the bridges: `Ok`/txid only for a real backend handoff, unreachable wallets fail with the exact backend error.
   - Cross-implementation verification: block hash + signature fixtures generated with bobcoin's OWN Node code (cryptoUtils.js/Block.js) and pinned in Rust tests — the Rust signer is byte-identical to the consensus node's (RFC 8032 ed25519 over SHA-256-hex, base58). Demurrage formula (`0.0001/60000` per ms, zero-timestamp quirk included) replicated exactly.
