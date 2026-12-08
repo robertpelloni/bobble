@@ -221,13 +221,13 @@
       "id": "19",
       "subject": "Live Monero-testnet payment-path proof (v1.20.12)",
       "description": "v1.20.12 — the first LIVE payment-path proof, on Monero testnet (no user secrets needed): (1) obtain monero-wallet-rpc (official getmonero.org binaries or winget), (2) run monerod/wallet-rpc in --testnet mode against a public testnet node, (3) create two testnet wallets, (4) point OMNICORE_MONERO_WALLET_RPC at it and run daemon-smoke/cdp-sweep — GetWalletStatus must show REAL connected wallet data instead of 'unreachable', (5) if a testnet faucet delivers coins, run a REAL send between my two wallets through the ledger and watch Sent→Confirmed via the confirmation check; if no coins are available, prove the real error path (a genuine 'not enough money' from wallet-rpc instead of a transport error). Document results honestly in DEPLOY/HANDOFF/CHANGELOG; commit + push.",
-      "status": "in_progress",
+      "status": "completed",
       "activeForm": "Proving payments live on Monero testnet",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1796738412049,
-      "updatedAt": 1796739023916
+      "updatedAt": 1796741382232
     }
   ]
 }

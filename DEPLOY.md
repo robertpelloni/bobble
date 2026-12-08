@@ -126,3 +126,39 @@ confirmations) minus public-network delivery.
 - `--password ''` is rejected by PowerShell argument validation; use `--password=`.
 - A running `omnicore-ui.exe` locks the binary: `cargo build` fails with
   "Access is denied (os error 5)" — kill the app before rebuilding.
+
+## Bobcoin Live Rig — proven 2026-12-08 (v1.20.13)
+
+BOB's payment path is proven end-to-end against a real `bobcoin-consensus`
+lattice (Node-Lattice v8.97.0). Setup, honestly:
+
+1. `node bobcoin-consensus/server.js` with `LATTICE_PORT=4200` (4000 is
+   occupied by an unrelated service on this workstation).
+2. SPoRA supernode: `node supertorrent/server.js` (:8081) — REQUIRED for
+   open blocks (the verifier reads `spora.challenge`).
+3. Open the QA account: `node <tools>/bobcoin-open.mjs` — on an empty
+   lattice (chains==0) it uses the legitimate `SYSTEM_GENESIS` open path
+   (Lattice.js:251); otherwise it follows the casino.js mint flow.
+4. Point OmniCore: `OMNICORE_BOBCOIN_ENDPOINT=http://127.0.0.1:4200` +
+   `OMNICORE_BOBCOIN_MNEMONIC=<any test phrase>` (derivation is
+   SHA-256->nacl->base58, identical to the node's cryptoUtils.js).
+5. Proof: `OMNICORE_SEND_ASSET=bobcoin OMNICORE_SEND_TO=<account>
+   node scripts/daemon-send.mjs` then `--check`.
+
+**Do not trust the demo game-server (:3001) `/mint`** — its hashes are
+`Math.random()` display theater and its SYSTEM_WALLET is per-boot random
+(`generateKeypair()`); it never creates a real lattice send.
+
+**Two consensus-adjacent bugs found and fixed by this rig:**
+- bobcoin-consensus/server.js `/process` dropped `height`/`staked_balance`
+  during block reconstruction (constructor defaults 0) → every post-open
+  block failed `height === frontier.height + 1` ("Invalid link") for ANY
+  client. Fixed there (2 fields).
+- omnicore-engine `build_send_block` sent `spora: null` → the verifier
+  crashed reading `spora.challenge`. Fixed: the challenge is
+  `parseInt(previousHash.substr(0,8),16)` and is derivable locally
+  (Lattice.js:220-227 only enforces that field).
+
+Note: bobcoin has live demurrage — stored block balances decay on read;
+`bob_apply_demurrage` in payments.rs mirrors the node's formula so the
+send-balance invariant holds exactly.

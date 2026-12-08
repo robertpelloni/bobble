@@ -378,3 +378,15 @@ Coordinator identity: **[pi coding agent in C:/Users/hyper/workspace/bobble on t
 **Demo-service theater documented (do not trust these):** game-server :3001 `/mint` returns `Math.random()` fake hashes and never creates a real lattice send; its SYSTEM_WALLET is `generateKeypair()` per-boot (keys inaccessible). A second empty lattice (:4100) got its genesis stolen by the game-server's startup block — hence the clean :4200 node for the rig. supertorrent :8081 (`/spora/:challenge`) IS real and required (processBlock reads spora.challenge). Rig tool `bobcoin-open.mjs` auto-detects chains==0 and uses SYSTEM_GENESIS.
 
 **ENGINE BUG found by live testing (next cycle's fix):** `BobcoinClient::send` (omnicore-engine/src/payments.rs ~L712-760) fetches `/chain/{account}` tail and calls `build_send_block(frontier.hash, frontier.height, …)`, but the node rejects with `400 {"error":"Invalid link"}`. Lattice.js:217 rule: for non-open blocks `block.previous === frontier.hash && block.height === frontier.height + 1`. Suspects: (a) `BobChainResponse` field parsing mismatches the node's `/chain` shape (empty/stale hash or height), or (b) `build_send_block` uses frontier.height instead of frontier.height+1. Verify against the node's real /chain JSON, fix, then finish: daemon-send --asset bobcoin -> --check (confirmation via /blocks). Note the engine comment "/frontier gives hash + balances but not height" is stale — /frontier DOES return height+headHash — but /chain is used for timestamp.
+
+## Session 2026-12-08 (v1.20.13) — [pi coding agent in C:\Users\hyper\workspace\bobble] — FIRST LIVE BOB PAYMENT PROOF
+
+**Both assets now carry live-send pedigree.** BOB: real lattice block `542c158d…21a83` signed by BobcoinClient, accepted by a real Node-Lattice node, ledger row #14 promoted `sent → confirmed` via CheckPaymentConfirmations. (XMR: `c35051bf…` in v1.20.12.) Re-runnable: `daemon-send.mjs` with `OMNICORE_SEND_ASSET=bobcoin`.
+
+**Two bugs found by the rig, one per layer:**
+1. Node (bobcoin-consensus/server.js `/process`): block reconstruction dropped `height`/`staked_balance` → Lattice.js:217 rejected EVERY post-open block ("Invalid link") for any client. Fixed in that repo (2 fields + comment) — commit it there if/when that repo gets a cycle.
+2. Engine (`build_send_block`): sent `spora: null` → node verifier crash on `spora.challenge`. Fixed: attach `{challenge: parseInt(previousHash.substr(0,8),16)}` (the node derives the expected value the same way — Lattice.js:220-227; chunk proofs are not enforced server-side). 160 engine tests stayed green (fixture hashes unaffected because the replica hashes spora as empty-vs-JSON exactly like Block.js).
+
+**Full rig runbook now in DEPLOY.md "Bobcoin Live Rig"** (ports 4200/8081, SYSTEM_GENESIS bootstrap, game-server /mint theater warning, demurrage note).
+
+**Still blocked on the user (unchanged):** Matrix credentials (M8), staged mainnet wallet, GitHub Actions billing, muse.ai re-login + Edge CDP flag. The payment roadmap is now fully proven on live local chains for both assets.

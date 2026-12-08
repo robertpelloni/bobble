@@ -2,6 +2,11 @@
 
 Document every adjustment. Track a single, global version string/date/build number sourced from a single text file (like VERSION.md) rather than hardcoding it into application logic.
 
+- 1.20.13:
+  - LIVE bobcoin proof (2026-12-08): first real BOB transaction end-to-end through the daemon surface on a live local lattice (bobcoin-consensus Node-Lattice v8.97.0) — tx `542c158d…21a83` signed by `BobcoinClient`, ledger row #14 promoted `sent → confirmed` by CheckPaymentConfirmations. Both assets now carry live-send pedigree (XMR `c35051bf…` in v1.20.12).
+  - Engine fix (`build_send_block`, payments.rs): attach the SPoRA challenge (`parseInt(previousHash.substr(0,8),16)`, derivable locally per Lattice.js:220-227) — sends previously shipped `spora: null` and crashed the node's verifier. Found by live rig testing.
+  - Node-side fix (bobcoin-consensus/server.js, that repo's file): `/process` reconstruction now carries `height` + `staked_balance` — the Block constructor defaulted them to 0, making every post-open block fail Lattice.js:217 (`height === frontier.height + 1`) with "Invalid link" for ANY client. This was a node bug, not an engine bug.
+  - Rig knowledge codified (DEPLOY.md): demo game-server `/mint` hashes are `Math.random()` theater and its SYSTEM_WALLET is per-boot random — never a real send; `SYSTEM_GENESIS` open is the legitimate first-account path on an empty lattice; SPoRA supernode (:8081) is real and required for open blocks; rig tool `bobcoin-open.mjs`.
 - 1.20.12:
   - LIVE payment proof (2026-12-08): first real end-to-end Monero transaction through the daemon surface on a private regtest chain — wallet-rpc built and broadcast real tx `c35051bf…97e68`, the ledger recorded it (`ledger_row_id` returned by SendPayment), and CheckPaymentConfirmations promoted the row `sent → confirmed` after on-chain confirmations. Also proved the honest failure path live: real wallet error `-19: not enough outputs` surfaced verbatim as a 502 with no fabricated txid.
   - Daemon SendPayment now records ledger rows (server.rs): mirrors the desktop command's three-step flow — insert `requested`, hand to the wallet, persist `sent`+txid or `failed`+verbatim error. Optional ledger: without one, SendPayment behaves exactly as before. Success envelope gained `ledger_row_id`.

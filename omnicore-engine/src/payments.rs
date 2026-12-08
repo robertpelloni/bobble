@@ -624,6 +624,16 @@ impl BobcoinClient {
         // invariant exact.
         let decayed = bob_apply_demurrage(frontier_balance, frontier_timestamp, now_ms);
         let payload = memo.map(|m| serde_json::json!({ "memo": m }));
+        // SPoRA challenge-linkage (Lattice.js:220-227): every block except a
+        // SYSTEM_GENESIS open must carry `spora.challenge` equal to
+        // `parseInt((previous || sha256(account)).substr(0, 8), 16)`. The
+        // challenge is derivable locally from the frontier hash — the
+        // supernode service merely computes the same value on request — so
+        // attach it here. The node enforces the challenge field alone
+        // (chunk proofs are not checked server-side). Found by live rig
+        // testing 2026-12-08: sends with `spora: null` crashed the node's
+        // verifier before this.
+        let spora_challenge = u64::from_str_radix(frontier_hash.get(..8).unwrap_or("0"), 16).unwrap_or(0);
         let mut block = BobcoinBlock {
             block_type: "send".into(),
             account: self.keypair.public_account().to_string(),
@@ -632,7 +642,7 @@ impl BobcoinClient {
             staked_balance: frontier_staked,
             height: frontier_height + 1,
             link: to.to_string(),
-            spora: None,
+            spora: Some(serde_json::json!({ "challenge": spora_challenge })),
             payload,
             timestamp: now_ms,
             hash: String::new(),
