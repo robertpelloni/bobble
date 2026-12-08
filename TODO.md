@@ -15,6 +15,25 @@ Granular short-term features, immediate bug fixes, and explicit tasks.
 
 - [ ] **Live-network credentialled delivery proof** (needs user: Matrix homeserver / signald / Discord token + host choice). Until this lands, bobble has never delivered a real message on any network. Planned order: Matrix first (SDK already a dependency), then a Discord bot as the second real bridge so fallback routing becomes meaningful.
 
+> **2026-12-07 E2E audit (v1.20.3→v1.20.4):** full sweep of the live desktop
+> app (WebView2 CDP) + preview UI + daemon socket passed. Verified live:
+> send fails honestly ("all candidate protocols exhausted" — no fake
+> delivery), pre-key generate/consume decrements for real (10→9), backup
+> create+verify round-trips (ChaCha20-Poly1305, checksums OK), identity
+> import rejects garbage with a real parse error, person/group creation,
+> LAN discovery (honest "no peers heard"), tray lifecycle menu, and all
+> Tauri IPC calls return 200. Daemon JSON-RPC (ws://127.0.0.1:18765)
+> answered GetStatus/SubscribeEvents/SyncFederation over a real external
+> socket; SendMessage honest-errors 502. Fixed: `Some("ops-room")` Rust
+> Debug leak in subscribe notices (engine server.rs + desktop main.rs).
+> Found and repaired corrupt node_modules (typescript `_tsc.js`,
+> lightningcss `.node`) in both UI and mobile. Test gate now includes
+> mobile typecheck. Muse.ai multi-model consensus dispatch landed in the
+> bobble main side chat and its internal browser began working, but the
+> muse.ai session logged out mid-run (OTP wall) — response uncollected;
+> user needs to log back in. GitHub Actions remains billing-locked, so CI
+> is still unverified upstream (local suite is green: 164 passed).
+
 - [x] Initialize core engine in Rust.
 - [x] Implement secure database with SQLCipher.
 - [x] Build dispatcher for cross-protocol message routing.

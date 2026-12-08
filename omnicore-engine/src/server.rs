@@ -332,7 +332,13 @@ impl WebSocketServer {
                     sess.subscribed_channel = channel_id.clone();
                 }
                 DaemonResponse::Ok {
-                    message: format!("Subscribed to channel: {:?}", channel_id),
+                    message: format!(
+                        "Subscribed to channel: {}",
+                        // Option<String> must not Debug-print: "Some(\"ops-room\")" leaked
+                        // verbatim into UI notices and daemon responses (found in the
+                        // 2026-12-07 E2E audit). None means every channel.
+                        channel_id.as_deref().unwrap_or("all channels (global events)")
+                    ),
                     details: None,
                 }
             }

@@ -17,37 +17,37 @@
       "id": "2",
       "subject": "Full test & build verification (engine, UI, mobile)",
       "description": "Run cargo test --workspace with OPENSSL_DIR set; npm run build in omnicore-ui/ui; npx tsc --noEmit in omnicore-mobile. Throttle builds to BelowNormal priority. Record results.",
-      "status": "in_progress",
+      "status": "completed",
       "activeForm": "Running tests and builds",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1796691480961,
-      "updatedAt": 1796691982587
+      "updatedAt": 1796693851616
     },
     {
       "id": "3",
       "subject": "E2E audit: Edge CDP :9222 + local UI sweep",
       "description": "Query Edge CDP 9222 targets; identify bobble-relevant Muse.ai chat tab (do not pollute unrelated threads); launch OmniCore UI (Vite localhost:1420 or built app); attach Runtime/Log/Network/Page listeners; sweep all routes/panes/modals/tools; capture console + network errors.",
-      "status": "pending",
+      "status": "completed",
       "activeForm": "Running E2E audit via Edge CDP",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1796691480975,
-      "updatedAt": 1796691480975
+      "updatedAt": 1796700345447
     },
     {
       "id": "4",
       "subject": "Coordination with Muse.ai side chat (multi-model consensus)",
       "description": "If a bobble-relevant Muse.ai tab exists on Edge CDP 9222, dispatch structured audit/consensus task; poll for completion; follow up on gaps; record verbatim findings. If no relevant tab exists, document that and keep HANDOFF.md as coordination surface.",
-      "status": "pending",
+      "status": "in_progress",
       "activeForm": "Coordinating with Muse.ai",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1796691480988,
-      "updatedAt": 1796691480988
+      "updatedAt": 1796700345475
     },
     {
       "id": "5",

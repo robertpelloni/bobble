@@ -987,7 +987,11 @@ async fn subscribe_daemon_events(state: State<'_, AppState>, channel_id: Option<
         .map_err(|e| e.to_string())?;
     let daemon = state.daemon.read().await;
     let res = daemon.handle_raw_request(DESKTOP_SESSION_ID, &req).await.map_err(|e| e.to_string())?;
-    push_activity(&state, "DAEMON_SUBSCRIBE", format!("Desktop session subscribed to channel {:?}", channel_id));
+    push_activity(&state, "DAEMON_SUBSCRIBE", format!(
+        "Desktop session subscribed to channel {}",
+        // Match server.rs: avoid Option Debug leak ("Some(\"x\")") in activity text.
+        channel_id.as_deref().unwrap_or("all channels (global events)")
+    ));
     Ok(res)
 }
 

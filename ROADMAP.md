@@ -101,11 +101,13 @@ Major, long-term structural milestones and structural plans.
 - [x] Full engine representation: all omnicore-engine modules (23 MultipathRouter cascades, federation, calls/media, mesh/discovery, ratchet/identity/backup/Tor/reputation, outbox/telemetry/daemon/SQLCipher) surfaced with labels, tooltips, and engine-symbol citations.
 - [x] Tauri commands for capabilities, routing profiles, security/Tor/identity export, network status, activity log, channels, and bridge probing; Nostr added as 8th desktop bridge.
 - [x] System tray completed: show/hide, pause/resume workers, probe bridges, quit-servers-only, quit all.
-- [ ] Next: wire routing-profile selection into the actual Dispatcher/MultipathRouter execution path (currently selects and logs the profile; dispatch still uses the default cascade in the desktop shell).
-- [ ] Next: live daemon session wiring — desktop/mobile should subscribe to WebSocketServer events instead of polling invoke calls.
+- [x] Routing-profile selection wired into actual MultipathRouter execution (v1.1.1) and daemon subscriptions wired to WebSocketServer events (v1.2.0, live listener v1.3.0) — these two "Next" items were stale at the 2026-12-07 audit and are now closed.
 
 ## Milestone 8: First Live Bridge (Open — the actual product)
 - [ ] Matrix bridge: real login (access token), sync, join room, send + receive against a real homeserver, proven end-to-end with a second account.
 - [ ] Discord bot bridge: real bot token, send + receive in a real server.
 - [ ] Re-run the MultipathRouter fallback cascade against the two live bridges and record a real cross-network delivery (e.g. Matrix → Discord) as the first live delivery proof.
 - [ ] Only after the above: revisit Signal (signald JSON protocol), then SimpleX / SMS / others in priority order.
+
+### Status after the 2026-12-07 E2E audit (v1.20.4)
+Everything short of a live bridge is now verified end-to-end on the Windows host: live desktop app (WebView2 CDP) send path fails honestly instead of faking delivery, pre-keys round-trip through SQLCipher, backup create/verify round-trips (ChaCha20-Poly1305), identity import rejects tampered/malformed cards, group/person creation, LAN beacon discovery, tray lifecycle menu, and the daemon JSON-RPC answers real external WebSocket clients on ws://127.0.0.1:18765. Local suite green: 164 tests (142 engine + 22 UI) + frontend build + mobile typecheck, zero warnings. Remaining blockers are external: user credentials for the Matrix live bridge (Milestone 8), GitHub Actions billing lock (CI unverified upstream), and a human glance at native tray click-through. Muse.ai multi-model consensus on the Matrix-first plan was dispatched to the bobble main side chat (its internal browser began the sweep) but collection is blocked on muse.ai re-authentication.
