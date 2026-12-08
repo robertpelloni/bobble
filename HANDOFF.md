@@ -360,3 +360,13 @@ Coordinator identity: **[pi coding agent in C:/Users/hyper/workspace/bobble on t
 **Ops state of the local rig:** monerod --regtest + 2 wallet-rpc + omnicore-ui throttled to BelowNormal priority; logs clean; the app's fallback cascade is behaving as designed (honest per-bridge errors, no fake delivery). Rig is re-runnable per the DEPLOY.md "Live Payment Rig" runbook.
 
 **bobble remaining work is input-bound only:** Matrix credentials (M8), staged mainnet wallet (mainnet payment proof), GitHub Actions billing (CI), muse.ai re-login + Edge CDP flag (task #7).
+
+## Session 2026-12-08 (bobcoin live-proof rig, partial) — BOB wallet path LIVE-verified; open-block bootstrap mapped
+
+**Proven live:** `GetWalletStatus` BOB row is `connected:true` against a REAL Node-Lattice v8.97.0 node (`bobcoin-consensus/server.js`, port LATTICE_PORT=4100 — note 4000 is occupied by an unrelated service). Address derivation verified matching the node's own cryptoUtils.js (`deriveKeypair`: SHA-256 seed -> nacl -> base58): QA mnemonic derives `5j1cxBrNgAKM2ohoYFWnmZvjqn8oUanzwLz6zRhUvidt` identically on both sides.
+
+**Honest failure paths proven live too:** SendPayment before account open → 502 verbatim "account has no bobcoin chain yet (an 'open' block is required before sending)". Open block without SPoRA → lattice 400 verbatim "Cannot read properties of null (reading 'challenge')".
+
+**Mapped bootstrap protocol (from casino.js, the node's own reference client):** POST `http://localhost:3001/mint` {amount, reason, address} -> {success, hash}; GET `/pending/:account`; GET `http://localhost:8081/spora/:challenge` (challenge = first 8 hex of sha256(account) as int) -> {spora}; construct Block {type:'open', account, previous:null, balance, link: mintHash, spora}; signBlock(privateKey); POST `/process` on the lattice. Rig tool `bobcoin-open.mjs` (workspace/tools/monero) does derivation + open-block attempt against the node's own modules.
+
+**Next step:** find/start the Game Server (:3001, serves /mint) and the SPoRA supernode (:8081) in the bobcoin repo (entrypoints not yet identified — repo-wide grep timed out; likely proof-of-play/ or a game-server script), then re-run bobcoin-open.mjs -> daemon-send.mjs --asset bobcoin -> CheckPaymentConfirmations (/blocks path). Script asset support added: `OMNICORE_SEND_ASSET` env in daemon-send.mjs.

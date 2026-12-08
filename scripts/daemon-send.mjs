@@ -21,6 +21,7 @@
  */
 
 const URL = process.env.OMNICORE_DAEMON ?? 'ws://127.0.0.1:18765';
+const ASSET = process.env.OMNICORE_SEND_ASSET ?? 'monero';
 const TO = process.env.OMNICORE_SEND_TO ?? '';
 const AMOUNT_BASE = BigInt(process.env.OMNICORE_SEND_AMOUNT_BASE ?? '100000000000000'); // 0.1 XMR
 const failures = [];
@@ -61,7 +62,7 @@ async function main() {
 
   const wsStatus = await rpc(ws, 'GetWalletStatus');
   console.log('GetWalletStatus =>', JSON.stringify(wsStatus));
-  const xmr = wsStatus?.data?.details?.find?.((r) => r.asset === 'XMR');
+  const xmr = wsStatus?.data?.details?.find?.((r) => r.asset === (ASSET === 'monero' ? 'XMR' : 'BOB'));
   record('wallet connected with real balance', xmr?.connected === true && typeof xmr?.balance_base === 'number',
     xmr ? `balance_base=${xmr.balance_base} unlocked=${xmr.unlocked_base}` : 'no XMR row');
   if (xmr?.connected === true && typeof xmr?.unlocked_base === 'number' && AMOUNT_BASE > BigInt(xmr.unlocked_base)) {
@@ -70,7 +71,7 @@ async function main() {
 
   if (!checkOnly) {
     const send = await rpc(ws, 'SendPayment', {
-      asset: 'monero',
+      asset: ASSET,
       amount_base: Number(AMOUNT_BASE),
       to: TO,
       memo: '[QA-AUDIT-TEST] live regtest proof',
