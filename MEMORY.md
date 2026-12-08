@@ -2,6 +2,13 @@
 
 Ongoing internal architectural observations, codebase traits, and design preferences.
 
+## 2026-12-07 audit session notes
+- Daemon JSON-RPC envelope is serde `tag="type", content="payload"` — requests are `{"type":"GetStatus"}` or `{"type":"SendMessage","payload":{...}}`; a `"method"` field gets a 400. Verified over an external Node WebSocket client against ws://127.0.0.1:18765.
+- Windows-host build gotchas: npmmirror installs can partially extract (typescript missing `lib/_tsc.js`, `lightningcss-win32-x64-msvc` missing its `.node`) — move the corrupt package aside and reinstall; `npx` from a node_modules-only cwd cannot resolve its own CLI, so the test gate invokes `node node_modules/typescript/bin/tsc` directly.
+- WebView2 CDP contention on this machine: pick a fresh debugging port per desktop-app launch and confirm `/json/list` shows `ui` @ `http://localhost:1420/` before driving it.
+- Git governance: Cargo.lock is tracked (lockfile-desync prevention); regenerable `test_*.db` scratch databases are ignored (tests wipe them at start) — real memory/session databases stay tracked.
+- Honest-send contract (v1.20.2+) is verified live in the real app: sends fail with "all candidate protocols exhausted" and the outbox retries fail until Milestone 8 lands. Never reintroduce a success path without a live transport handoff.
+
 - Core Engine: Rust workspace containing `omnicore-engine` (headless daemon & protocol bridges) and `omnicore-ui` (Tauri desktop app).
 - Mobile Shell: React Native + Expo app in `omnicore-mobile/` for iOS and Android, interfacing with the engine daemon over local IPC / WebSocket.
 - Protocol Bridges (`omnicore-engine/src/bridges/`):
