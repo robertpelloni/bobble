@@ -108,7 +108,8 @@ Major, long-term structural milestones and structural plans.
 - [x] SQLCipher `payment_requests` ledger with verbatim failure reasons (SCHEMA.md).
 - [x] Desktop UI: Pay/Request form, thread payment cards, Payments & wallets panel, integer-only amount parsing.
 - [x] Daemon JSON-RPC `GetWalletStatus` / `SendPayment` with honest 503/400 errors.
-- [ ] First REAL payment proof against a live monero-wallet-rpc (staged wallet + second address) — the payments equivalent of Milestone 8. Needs user: a wallet-rpc instance.
+- [x] First live payment proof on a private regtest chain (v1.20.12): real monero-wallet-rpc (official v0.18.4.0 suite) built and broadcast real txs through the daemon surface; ledger rows written by `SendPayment` and promoted `sent → confirmed` by `CheckPaymentConfirmations` after real on-chain confirmations. Honest failure path proven live too (real wallet `error -19` surfaced verbatim as 502). Rig runbook + repeatable scripts (`daemon-smoke.mjs` / `daemon-send.mjs`) in DEPLOY.md. Public testnet attempted first and honestly unreachable from this network — documented.
+- [ ] Mainnet / public-network payment proof (needs user: a staged mainnet `monero-wallet-rpc` + a second receiving address). Everything up to the wallet boundary is proven by the regtest rig.
 - [x] Confirmation polling: observe XMR txs via `get_transfers` and bobcoin lattice blocks via `/blocks`, advancing ledger rows Requested→Sent→Confirmed automatically (v1.20.6; UI: “Check confirmations” button + activity feed).
 - [x] Mobile payments UI (v1.20.7): `💸 Pay` tab in omnicore-mobile — wallet status, send/request forms, shared ledger view, Check confirmations — over daemon RPC `GetWalletStatus`/`SendPayment`/`GetPayments`/`CreatePaymentRequest`/`CheckPaymentConfirmations`.
 - [x] Daemon-side ledger persistence (v1.20.7): `set_ledger` shares the SQLCipher `payment_requests` table with the daemon RPCs; desktop and mobile see the same rows.
