@@ -323,11 +323,60 @@ impl WebSocketServer {
     }
 
     /// Processes an incoming JSON string request from a connected client.
+    ///
+    /// Envelope-level optional `id` (v1.20.17): a request may carry a
+    /// top-level `id` (string or number, JSON-RPC style) beside
+    /// `type`/`payload`; it is echoed verbatim on the response frame —
+    /// domain errors and parse errors included — so clients can correlate
+    /// responses to requests without trusting frame order (the mobile
+    /// client used to resolve purely positionally, and one timeout poisoned
+    /// its whole queue). The serde enum never sees the field (unknown
+    /// envelope fields are ignored by design), so the wire-contract surface
+    /// — variants + payload fields — is unchanged. Requests without an `id`
+    /// get frames without one: pre-v1.20.17 clients see byte-identical
+    /// behavior.
     pub async fn handle_raw_request(&self, session_id: &str, raw_json: &str) -> Result<String> {
-        let req: DaemonRequest = serde_json::from_str(raw_json)
-            .map_err(|e| anyhow!("Invalid JSON RPC request payload: {}", e))?;
+        // Envelope parse in two steps. Step 1 reads the raw JSON as a Value
+        // and pulls the optional correlation `id` out (the enum knows nothing
+        // about it — extra fields are not reliably ignored on an adjacently
+        // tagged envelope, and the id must survive parse errors anyway).
+        // Step 2 feeds the id-stripped value to the enum. Parse failures are
+        // answered IN-BAND (an Error frame with the id echoed) rather than
+        // returned as Err — a pipelined client must be able to correlate even
+        // its malformed requests. The reason stays the verbatim serde error.
+        let mut envelope: serde_json::Value = match serde_json::from_str(raw_json) {
+            Ok(v) => v,
+            Err(e) => {
+                return Self::frame_with_id(
+                    &DaemonResponse::Error { code: 400, reason: format!("Invalid JSON RPC request payload: {}", e) },
+                    None,
+                );
+            }
+        };
+        let request_id = envelope.get("id").cloned().filter(|v| v.is_string() || v.is_number());
+        if let Some(obj) = envelope.as_object_mut() {
+            obj.remove("id");
+        }
+        let req = match serde_json::from_value::<DaemonRequest>(envelope) {
+            Ok(req) => req,
+            Err(e) => {
+                return Self::frame_with_id(
+                    &DaemonResponse::Error { code: 400, reason: format!("Invalid JSON RPC request payload: {}", e) },
+                    request_id,
+                );
+            }
+        };
 
-        let response = match req {
+        let response = self.dispatch_request(session_id, req).await;
+        Self::frame_with_id(&response, request_id)
+    }
+
+    /// Routes one parsed request to its handler arm. Extracted from
+    /// `handle_raw_request` to keep that function flat (envelope parse →
+    /// correlate → serialize) and this one purely about dispatch — the
+    /// single-function version tripped the complexity lint at cc 18.
+    async fn dispatch_request(&self, session_id: &str, req: DaemonRequest) -> DaemonResponse {
+        match req {
             DaemonRequest::GetStatus => DaemonResponse::Ok {
                 message: "OmniCore engine daemon active".to_string(),
                 details: Some(serde_json::json!({
@@ -342,50 +391,7 @@ impl WebSocketServer {
                 primary_protocol,
                 fallback_protocol,
             } => {
-                // With a router attached, execute the cascade for real and
-                // report the delivering protocol; without one, queue only
-                // (the response says Queued — never fake a delivery).
-                if let Some(router) = &self.router {
-                    let primary = crate::models::ProtocolKind::from_str_name(&primary_protocol);
-                    let fallback = fallback_protocol.as_deref().and_then(crate::models::ProtocolKind::from_str_name);
-                    match (primary, fallback) {
-                        (Some(primary), fb) => {
-                            let fallbacks: Vec<crate::models::ProtocolKind> = fb.filter(|f| *f != primary).into_iter().collect();
-                            let payload = crate::dispatcher::MessagePayload {
-                                recipient_id: recipient_id.clone(),
-                                content: content.clone(),
-                                fallback_protocol: fallback_protocol.clone().unwrap_or_default(),
-                            };
-                            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
-                            match router.route_with_optimal_cascade(&payload, primary, &fallbacks, now).await {
-                                Ok((used, delivery)) => DaemonResponse::Ok {
-                                    message: format!("Message delivered via {}", used.as_str()),
-                                    details: Some(serde_json::json!({
-                                        "recipient": recipient_id,
-                                        "content_length": content.len(),
-                                        "primary": primary_protocol,
-                                        "fallback": fallback_protocol,
-                                        "delivered_via": used.as_str(),
-                                        "status": delivery.as_str(),
-                                    })),
-                                },
-                                Err(e) => DaemonResponse::Error { code: 502, reason: format!("Routing failed: {}", e) },
-                            }
-                        }
-                        _ => DaemonResponse::Error { code: 400, reason: format!("Unknown protocol '{}'", primary_protocol) },
-                    }
-                } else {
-                    DaemonResponse::Ok {
-                        message: "Message queued for multi-path dispatch".to_string(),
-                        details: Some(serde_json::json!({
-                            "recipient": recipient_id,
-                            "content_length": content.len(),
-                            "primary": primary_protocol,
-                            "fallback": fallback_protocol,
-                            "status": "Queued",
-                        })),
-                    }
-                }
+                self.send_message_response(recipient_id, content, primary_protocol, fallback_protocol).await
             }
             DaemonRequest::SubscribeEvents { channel_id } => {
                 let mut sessions = self.sessions.write().await;
@@ -429,10 +435,74 @@ impl WebSocketServer {
                 self.create_payment_request_response(thread_id, &counterparty, &asset, amount_base, memo.as_deref())
             }
             DaemonRequest::CheckPaymentConfirmations => self.check_payment_confirmations_response().await,
-        };
+        }
+    }
 
-        serde_json::to_string(&response)
+    /// Serializes a response frame with the request's id appended at top
+    /// level (after `status`/`data`; serde_json's preserve_order keeps the
+    /// frame shape deterministic for the pinned-shape tests). Only
+    /// string/number ids are echoed (JSON-RPC's rule): a non-scalar id
+    /// (object, bool, array) is dropped at extraction — the daemon never
+    /// bounces arbitrary client structure back onto the wire.
+    fn frame_with_id(response: &DaemonResponse, request_id: Option<serde_json::Value>) -> Result<String> {
+        let mut frame = serde_json::to_value(response)
+            .map_err(|e| anyhow!("Failed to serialize response: {}", e))?;
+        if let (Some(id), Some(map)) = (request_id, frame.as_object_mut()) {
+            map.insert("id".to_string(), id);
+        }
+        serde_json::to_string(&frame)
             .map_err(|e| anyhow!("Failed to serialize response: {}", e))
+    }
+
+    /// SendMessage response: with a router attached, execute the cascade
+    /// for real and report the delivering protocol; without one, queue only
+    /// (the response says Queued — never fake a delivery). Extracted from
+    /// the dispatch match to keep `handle_raw_request` flat.
+    async fn send_message_response(
+        &self,
+        recipient_id: String,
+        content: String,
+        primary_protocol: String,
+        fallback_protocol: Option<String>,
+    ) -> DaemonResponse {
+        let Some(router) = &self.router else {
+            return DaemonResponse::Ok {
+                message: "Message queued for multi-path dispatch".to_string(),
+                details: Some(serde_json::json!({
+                    "recipient": recipient_id,
+                    "content_length": content.len(),
+                    "primary": primary_protocol,
+                    "fallback": fallback_protocol,
+                    "status": "Queued",
+                })),
+            };
+        };
+        let primary = crate::models::ProtocolKind::from_str_name(&primary_protocol);
+        let fallback = fallback_protocol.as_deref().and_then(crate::models::ProtocolKind::from_str_name);
+        let (Some(primary), fb) = (primary, fallback) else {
+            return DaemonResponse::Error { code: 400, reason: format!("Unknown protocol '{}'", primary_protocol) };
+        };
+        let fallbacks: Vec<crate::models::ProtocolKind> = fb.filter(|f| *f != primary).into_iter().collect();
+        let payload = crate::dispatcher::MessagePayload {
+            recipient_id: recipient_id.clone(),
+            content: content.clone(),
+            fallback_protocol: fallback_protocol.clone().unwrap_or_default(),
+        };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+        match router.route_with_optimal_cascade(&payload, primary, &fallbacks, now).await {
+            Ok((used, delivery)) => DaemonResponse::Ok {
+                message: format!("Message delivered via {}", used.as_str()),
+                details: Some(serde_json::json!({
+                    "recipient": recipient_id,
+                    "content_length": content.len(),
+                    "primary": primary_protocol,
+                    "fallback": fallback_protocol,
+                    "delivered_via": used.as_str(),
+                    "status": delivery.as_str(),
+                })),
+            },
+            Err(e) => DaemonResponse::Error { code: 502, reason: format!("Routing failed: {}", e) },
+        }
     }
 
     /// GetWalletStatus response: one honest row per asset. Extracted from
@@ -1052,5 +1122,68 @@ mod tests {
             .unwrap();
         assert!(res.contains("confirmed"), "status persisted: {res}");
         let _ = id;
+    }
+
+    // Request-correlated envelope (v1.20.17): an optional top-level `id`
+    // (string or number) rides the request and is echoed on the response —
+    // on Ok AND Error frames alike — so a pipelined client can match
+    // responses to requests without trusting frame order. No id in, no id
+    // out (pre-v1.20.17 clients see byte-identical frames).
+    #[tokio::test]
+    async fn test_request_id_echoed_on_ok_and_error_frames() {
+        let server = WebSocketServer::new("127.0.0.1", 18765);
+
+        // Ok frame carries the id.
+        let res = server
+            .handle_raw_request("s1", r#"{"type":"GetStatus","id":"req-1"}"#)
+            .await
+            .unwrap();
+        assert!(res.contains(r#""id":"req-1""#), "id echoed on Ok frame: {res}");
+        assert!(res.contains("OmniCore engine daemon active"), "payload intact: {res}");
+
+        // Error frame (503, no payments attached) carries the id too —
+        // the whole point: failures are correlatable.
+        let res = server
+            .handle_raw_request("s1", r#"{"type":"GetWalletStatus","id":"req-2"}"#)
+            .await
+            .unwrap();
+        assert!(res.contains("503") && res.contains(r#""id":"req-2""#), "id echoed on Error frame: {res}");
+
+        // Numeric ids round-trip as numbers.
+        let res = server
+            .handle_raw_request("s1", r#"{"type":"GetStatus","id":7}"#)
+            .await
+            .unwrap();
+        assert!(res.contains(r#""id":7"#), "numeric id echoed verbatim: {res}");
+
+        // No id → no id key at all (old clients, old frames).
+        let res = server.handle_raw_request("s1", r#"{"type":"GetStatus"}"#).await.unwrap();
+        assert!(!res.contains(r#""id""#), "no id invented when none sent: {res}");
+
+        // Non-scalar ids are dropped, never reflected.
+        let res = server
+            .handle_raw_request("s1", r#"{"type":"GetStatus","id":{"evil":true}}"#)
+            .await
+            .unwrap();
+        assert!(!res.contains(r#""id""#), "object id not reflected: {res}");
+        assert!(res.contains("OmniCore engine daemon active"), "request still served: {res}");
+    }
+
+    // The id survives parse failures: a client that sent a malformed
+    // request with an id can still correlate the Error frame.
+    #[tokio::test]
+    async fn test_request_id_echoed_on_parse_error_frames() {
+        let server = WebSocketServer::new("127.0.0.1", 18765);
+        // Unknown command + id: in-band Error, id echoed.
+        let res = server
+            .handle_raw_request("s1", r#"{"type":"NoSuchCommand","id":"req-3"}"#)
+            .await
+            .unwrap();
+        assert!(res.contains("Invalid JSON RPC request payload"), "parse error surfaced verbatim: {res}");
+        assert!(res.contains(r#""id":"req-3""#), "id echoed on parse error: {res}");
+        // Unparseable JSON + id can't survive (the id lives in the JSON) —
+        // but the frame must still be a well-formed Error.
+        let res = server.handle_raw_request("s1", "not json at all").await.unwrap();
+        assert!(res.contains("Invalid JSON RPC request payload"), "malformed JSON answered in-band: {res}");
     }
 }

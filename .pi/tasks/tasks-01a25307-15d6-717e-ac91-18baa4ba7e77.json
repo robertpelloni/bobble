@@ -1,5 +1,5 @@
 {
-  "nextId": 20,
+  "nextId": 24,
   "tasks": [
     {
       "id": "1",
@@ -228,6 +228,50 @@
       "blockedBy": [],
       "createdAt": 1796738412049,
       "updatedAt": 1796741382232
+    },
+    {
+      "id": "20",
+      "subject": "Reconcile feature branches (both repos) — verify nothing lost",
+      "description": "Branch reconciliation per executive protocol: all bobble + bobcoin feature branches are ahead 0 vs main (fully redundant). Document decision in HANDOFF instead of churning pointless merge commits.",
+      "status": "in_progress",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796813193957,
+      "updatedAt": 1796813349376
+    },
+    {
+      "id": "21",
+      "subject": "Request-correlated RPC envelope (optional id) — engine + mobile",
+      "description": "Add optional envelope-level `id` echoed in responses: server.rs handle_raw_request extracts and echoes id; mobile daemon.ts matches responses by id with FIFO fallback for old servers. Rust unit tests, smoke case in daemon-commands.mjs, MANUAL.md envelope docs, wire-contract conformance still green.",
+      "status": "in_progress",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796813193967,
+      "updatedAt": 1796814039309
+    },
+    {
+      "id": "22",
+      "subject": "Reality-audit CLI (IDEAS #2 theater detector)",
+      "description": "scripts/reality-audit.mjs — static honesty auditor flagging Math.random() hash fabrication, per-boot key regeneration, constant-returning endpoints, unbacked balances across the workspace. Negative-tested. Wire into gates.",
+      "status": "pending",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796813193977,
+      "updatedAt": 1796813193977
+    },
+    {
+      "id": "23",
+      "subject": "Version bump v1.20.17 + docs + push",
+      "description": "CHANGELOG, HANDOFF session entry, MANUAL, VERSION.md + all version sites; full gate green; commit and push.",
+      "status": "pending",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796813193986,
+      "updatedAt": 1796813193986
     }
   ]
 }

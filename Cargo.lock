@@ -3332,7 +3332,7 @@ dependencies = [
 
 [[package]]
 name = "omnicore-engine"
-version = "1.20.16"
+version = "1.20.17"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3355,7 +3355,7 @@ dependencies = [
 
 [[package]]
 name = "omnicore-ui"
-version = "1.20.16"
+version = "1.20.17"
 dependencies = [
  "anyhow",
  "omnicore-engine",

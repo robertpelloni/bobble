@@ -2,6 +2,18 @@
 
 Summarize everything learned during the session that was not obvious at the start. Document the entire session history, findings, structural shifts, and system memories.
 
+## Session 2026-12-09 (v1.20.17) — [pi coding agent in C:\Users\hyper\workspace\bobble] — Request-correlated RPC envelope + mobile daemon client queue fix
+
+**Shipped: optional `id` correlation on the daemon wire envelope (echoed verbatim on every response frame, errors included), and fixed a FIFO queue-poisoning bug in the mobile `DaemonClient` that made every response after a single timeout resolve the wrong caller.** Full suites green: 163 engine tests (3 new correlated-envelope tests), 24 desktop, 6 mobile (`daemon.test.mjs` new), 4 amount tests; 18/18 live smoke cases on `ws://127.0.0.1:18765` including 4 new id-echo cases; wire-contract conformance kit still green (enum surface unchanged).
+
+**Findings:**
+1. **Mobile client bug (real, subtle):** `pending` stored wrapper closures but `indexOf(resolve)` searched for the raw resolver — always `-1`, so a timed-out request's queue slot was never removed and the NEXT response resolved the dead waiter while the live caller hung until its own timeout. After any timeout the queue was permanently desynced. Fixed by tracking `{resolve, reject}` records by identity; `id`-bearing responses resolve by request id directly.
+2. **Envelope parse order matters:** `serde_json::from_str::<DaemonRequest>` on an adjacently-tagged enum does NOT reliably ignore unknown fields (the manual Deserialize impl rejects unexpected keys like `id`), so the id must be extracted from a `Value` first and STRIPPED before the enum sees the payload — do not "simplify" this back into a single `from_str` or no-`id` requests start erroring.
+3. **Parse errors must answer in-band to echo `id`** — the old `Err` return could not carry the id, so a parse failure was unanswerable in a pipelined session. Now every input gets a `{"status":"Error","data":{…}}` frame.
+4. `lcm_grep` (searching compacted session history) was used successfully mid-session to recover the wire-envelope scope decision — the technique works for finding prior decisions without re-deriving them.
+
+**Standing state:** bobble main (v1.20.17, this commit), bobcoin `a1991135` unchanged (fuzz vectors valid), all suites green. Blocked inputs unchanged: Matrix/signald/Discord creds (M8 live bridge), staged mainnet wallet-rpc (mainnet payment proof), GitHub Actions billing (CI), muse.ai re-login (the open tab shows the logged-out landing page — `?aymh_complete=1` is NOT a completed login).
+
 > **Correction (2026-11-19, v1.20.2 honesty pass):** the undated summary
 > below predates several versions and overstates the bridges. Current
 > truth: global version is in `VERSION.md` (**1.20.2**, not 1.0.4);

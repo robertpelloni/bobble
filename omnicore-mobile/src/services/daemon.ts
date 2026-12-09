@@ -27,17 +27,34 @@ interface DaemonEnvelope {
   data?: { message?: string; details?: unknown; event_type?: string; payload?: unknown };
   event_type?: string;
   payload?: unknown;
+  // v1.20.17 correlated envelope: the daemon echoes the request's top-level
+  // `id` (string|number) on the matching response frame, including errors.
+  id?: string | number;
 }
 
-class DaemonClient {
+/**
+ * Daemon JSON-RPC client (mobile). Exported for the correlation tests in
+ * daemon.test.mjs — `daemon` remains the shared UI singleton.
+ */
+export class DaemonClient {
   private socket: WebSocket | null = null;
   private endpoint = 'ws://127.0.0.1:18765';
   connected = false;
   private handlers: DaemonEventHandler[] = [];
-  // FIFO of pending request/response calls. The engine protocol has no
-  // request id, so each response resolves the OLDEST pending call — fine
-  // for a UI that awaits each RPC in turn (payments flows do exactly that).
-  private pending: ((r: DaemonCallResult) => void)[] = [];
+  // Pending request/response calls, keyed by the request's correlation id
+  // (v1.20.17). Responses resolve EXACTLY the request whose id comes back —
+  // no ordering assumptions, and a late reply to a timed-out call cannot
+  // steal another call's promise. Pre-v1.20.17 daemons echo no id; their
+  // frames fall back to FIFO order (they answer strictly in request order),
+  // so mixed-version daemons stay correct either way.
+  private pending = new Map<string, (r: DaemonCallResult) => void>();
+  private nextId = 1;
+
+  /** One id per call: a counter is enough — ids only need per-connection
+   *  uniqueness, and the daemon echoes whatever we send verbatim. */
+  private freshId(): string {
+    return `c${this.nextId++}`;
+  }
 
   setEndpoint(url: string) {
     this.endpoint = url;
@@ -71,25 +88,7 @@ class DaemonClient {
         };
         ws.onmessage = (msg) => {
           try {
-            const env = JSON.parse(String(msg.data)) as DaemonEnvelope;
-            // Response frames (status Ok/Error) resolve the oldest pending
-            // RPC; event frames fan out to onEvent handlers.
-            if (env.status === 'Ok' || env.status === 'Error') {
-              const resolve = this.pending.shift();
-              if (resolve) {
-                resolve(
-                  env.status === 'Ok'
-                    ? { ok: true, message: env.data?.message, details: env.data?.details }
-                    : { ok: false, error: String((env.data as { reason?: string } | undefined)?.reason ?? env.data?.message ?? 'daemon error') },
-                );
-              }
-              return;
-            }
-            const eventType = env.event_type ?? (env.status === 'EventNotification' ? env.data?.event_type : undefined);
-            const payload = env.payload ?? env.data?.payload;
-            if (eventType) {
-              for (const h of this.handlers) h(eventType, payload);
-            }
+            this.handleFrame(JSON.parse(String(msg.data)) as DaemonEnvelope);
           } catch {
             // Non-JSON frames are ignored; delivery state is unaffected.
           }
@@ -98,6 +97,60 @@ class DaemonClient {
         resolve(false);
       }
     });
+  }
+
+  /**
+   * Dispatch one decoded daemon frame: response frames (Ok/Error) resolve
+   * the pending call named by the echoed id, event frames fan out to
+   * onEvent handlers. Extracted from connect() so the socket lifecycle and
+   * the frame protocol stay independently readable.
+   */
+  private handleFrame(env: DaemonEnvelope): void {
+    if (env.status === 'Ok' || env.status === 'Error') {
+      this.resolvePending(env);
+      return;
+    }
+    const eventType = env.event_type ?? (env.status === 'EventNotification' ? env.data?.event_type : undefined);
+    const payload = env.payload ?? env.data?.payload;
+    if (eventType) {
+      for (const h of this.handlers) h(eventType, payload);
+    }
+  }
+
+  /**
+   * Resolve exactly one pending call from a response frame. Correlated
+   * daemons (v1.20.17+) echo the request id and win regardless of order;
+   * legacy daemons echo nothing and are answered strictly in request order
+   * (FIFO). A frame whose id matches nothing — a late reply to a timed-out
+   * call — is dropped: a response must NEVER resolve a different request's
+   * promise.
+   */
+  private resolvePending(env: DaemonEnvelope): void {
+    const result: DaemonCallResult =
+      env.status === 'Ok'
+        ? { ok: true, message: env.data?.message, details: env.data?.details }
+        : { ok: false, error: String((env.data as { reason?: string } | undefined)?.reason ?? env.data?.message ?? 'daemon error') };
+    const key = this.pickPendingKey(env);
+    const resolve = key === undefined ? undefined : this.pending.get(key);
+    if (key === undefined || resolve === undefined) return; // unknown id or nothing pending: drop
+    this.pending.delete(key);
+    resolve(result);
+  }
+
+  /**
+   * Which pending slot a response frame settles: its echoed id when the
+   * daemon correlates (v1.20.17+), else the oldest slot for legacy FIFO
+   * daemons — but only when the frame carries NO id. A frame with an
+   * unknown id (late reply to a timed-out call) matches nothing and the
+   * response is dropped rather than resolving a stranger's promise.
+   */
+  private pickPendingKey(env: DaemonEnvelope): string | undefined {
+    if (env.id !== undefined) {
+      const id = String(env.id);
+      return this.pending.has(id) ? id : undefined;
+    }
+    const oldest = this.pending.keys().next();
+    return oldest.done ? undefined : oldest.value;
   }
 
   private sendRaw(obj: unknown): boolean {
@@ -126,7 +179,9 @@ class DaemonClient {
   /**
    * Request/response RPC. Resolves with the daemon's Ok/Error envelope;
    * offline and timeout resolve `{ok:false}` with a plain reason instead of
-   * hanging the UI.
+   * hanging the UI. Each call carries a correlation `id` (v1.20.17) so the
+   * response resolves THIS promise even under pipelining; daemons that
+   * don't echo ids are answered in FIFO order as before.
    */
   call(type: string, payload: unknown, timeoutMs = 8000): Promise<DaemonCallResult> {
     return new Promise((resolve) => {
@@ -134,22 +189,23 @@ class DaemonClient {
         resolve({ ok: false, error: 'daemon offline' });
         return;
       }
+      const id = this.freshId();
       const timer = setTimeout(() => {
-        // Drop the timed-out slot so a late response can't resolve a
-        // different request's promise (the queue is position-based).
-        const idx = this.pending.indexOf(resolve);
-        if (idx >= 0) this.pending.splice(idx, 1);
+        // Drop the timed-out slot by ID (the old position-based cleanup
+        // could never find its own wrapper and leaked the slot, poisoning
+        // every later FIFO match). A late response now resolves nothing.
+        this.pending.delete(id);
         resolve({ ok: false, error: `daemon did not answer ${type} within ${timeoutMs}ms` });
       }, timeoutMs);
-      this.pending.push((r) => {
+      this.pending.set(id, (r) => {
         clearTimeout(timer);
         resolve(r);
       });
       try {
-        this.socket.send(JSON.stringify({ type, payload }));
+        this.socket.send(JSON.stringify({ type, payload, id }));
       } catch {
         clearTimeout(timer);
-        this.pending.pop();
+        this.pending.delete(id);
         resolve({ ok: false, error: `failed to send ${type} to daemon` });
       }
     });

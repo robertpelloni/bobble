@@ -21,6 +21,7 @@ case "$cmd" in
     # stripping load amounts.ts directly. The vectors mirror the Rust
     # parse tests so cross-surface drift is caught.
     node --test omnicore-mobile/src/lib/amounts.test.mjs
+    node --test omnicore-mobile/src/services/daemon.test.mjs
     # Wire-contract conformance (v1.20.15): server.rs, MANUAL.md and
     # daemon-commands.mjs must agree or the build fails.
     node scripts/wire-contract-conformance.mjs

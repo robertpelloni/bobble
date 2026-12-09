@@ -30,11 +30,18 @@ const cases = [
   { name: 'CreatePaymentRequest (invalid asset -> honest error)', send: '{"type":"CreatePaymentRequest","payload":{"asset":"nonexistent-asset","amount_base":1}}' },
   { name: 'SendMessage (missing fields -> honest error)', send: '{"type":"SendMessage","payload":{}}' },
   { name: 'SyncFederation (missing peers -> honest error)', send: '{"type":"SyncFederation","payload":{}}' },
+
+  // ---- correlated envelope (v1.20.17): the request `id` is echoed on the
+  // response frame so pipelined clients can match replies to requests. ----
+  { name: 'GetStatus (id echo)', send: '{"type":"GetStatus","id":"smoke-1"}', expectId: 'smoke-1' },
+  { name: 'GetWalletStatus (numeric id echo)', send: '{"type":"GetWalletStatus","id":7}', expectId: 7 },
   // ---- envelope abuse: must error, never crash or hang ----
   { name: 'envelope: malformed JSON', send: 'not json at all' },
   { name: 'envelope: unknown type', send: '{"type":"NoSuchCommand"}' },
   { name: 'envelope: empty object', send: '{}' },
   { name: 'envelope: null type', send: '{"type":null}' },
+  { name: 'envelope: parse error still echoes id', send: '{"type":"NoSuchCommand","id":"smoke-err"}', expectId: 'smoke-err' },
+  { name: 'envelope: non-scalar id dropped', send: '{"type":"GetStatus","id":{"evil":true}}', expectNoId: true },
 ];
 
 function connect(url) {
@@ -87,6 +94,16 @@ for (const c of cases) {
   if (parsed && parsed.type === 'Error' && /internal error|panic|500/i.test(JSON.stringify(parsed))) {
     verdict = 'FAIL';
     detail = 'internal error surfaced where a domain error was expected';
+  }
+  // Correlated envelope (v1.20.17): the daemon must echo the request id —
+  // and must NOT echo one the request never sent (or sent as a non-scalar).
+  if (parsed && c.expectId !== undefined && parsed.id !== c.expectId) {
+    verdict = 'FAIL';
+    detail = `response id ${JSON.stringify(parsed.id)} != request id ${JSON.stringify(c.expectId)}`;
+  }
+  if (parsed && c.expectNoId && Object.hasOwn(parsed, 'id')) {
+    verdict = 'FAIL';
+    detail = 'id echoed for a non-scalar request id (must be dropped, not reflected)';
   }
   if (verdict === 'PASS') pass++; else fail++;
   console.log(`${verdict}  ${c.name}${detail ? ' — ' + detail : ''} — ${r.data.slice(0, 110)}`);
