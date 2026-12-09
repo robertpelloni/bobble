@@ -57,3 +57,22 @@ The native tray icon (created by Tauri) is always available, even with the windo
 2. Check **Bridges** and run **Diagnose** — is the person's primary network connected and its circuit closed?
 3. Try **Probe all** to recover degraded circuits, then **Retry outbox** for queued messages; confirm the header says **Engine active** (not paused).
 4. On Windows builds from source, SQLCipher needs `OPENSSL_DIR` set — the PowerShell launcher does this automatically (see `scripts/README.md`). Note the daemon uses port **18765** (8765 was already occupied on the reference machine).
+
+### Daemon wire contract (v1.20.13 — verified by `scripts/daemon-commands.mjs`)
+
+Requests are `{"type":"<Command>"}` or `{"type":"<Command>","payload":{…}}`;
+responses are `{"status":"Ok","data":{"message","details"}}` or
+`{"status":"Error","data":{"code","reason"}}` (reasons verbatim). Note the
+asymmetry: requests tag on `type`, responses tag on `status`.
+
+| Command | Payload fields | Notes |
+|---|---|---|
+| `GetStatus` | *(none)* | Liveness + bind info. |
+| `GetWalletStatus` | *(none)* | `details`: `[{asset, connected, address, balance_base, unlocked_base, error}]`. |
+| `GetPayments` | `thread_id?: i64` | `null`/omitted lists all rows, newest first. |
+| `CheckPaymentConfirmations` | *(none — unit variant)* | Promotes `sent → confirmed`. **Gotcha:** sending `"payload":{}` is an error (`invalid type: map, expected unit`) — omit the field entirely. |
+| `SubscribeEvents` | `channel_id?: string` | Omit for all channels; later events arrive as `{"status":"EventNotification","data":{event_type, payload}}`. |
+| `SendPayment` | `asset` (monero\|bobcoin), `amount_base: u64`, `to`, `memo?` | Returns txid/block hash on real acceptance, verbatim backend error otherwise. |
+| `CreatePaymentRequest` | `counterparty`, `asset`, `amount_base: u64`, `thread_id?`, `memo?` | No wallet interaction; row lands as `requested`. |
+| `SendMessage` | `recipient_id`, `content`, `primary_protocol`, `fallback_protocol?` | Routes through the profile dispatcher. |
+| `SyncFederation` | `channel_id`, `since_clock: {peer: u64}` | Causal-history reconciliation. |

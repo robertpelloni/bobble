@@ -20,7 +20,10 @@ const cases = [
   { name: 'GetStatus', send: '{"type":"GetStatus"}' },
   { name: 'GetWalletStatus', send: '{"type":"GetWalletStatus"}' },
   { name: 'GetPayments', send: '{"type":"GetPayments","payload":{}}' },
-  { name: 'CheckPaymentConfirmations', send: '{"type":"CheckPaymentConfirmations","payload":{}}' },
+  // Unit variant: the payload field must be OMITTED entirely — sending
+  // "payload":{} is a serde error (invalid type: map, expected unit). The
+  // first run of this script learned that the hard way.
+  { name: 'CheckPaymentConfirmations (unit variant — no payload field)', send: '{"type":"CheckPaymentConfirmations"}' },
   { name: 'SubscribeEvents', send: '{"type":"SubscribeEvents","payload":{}}' },
   // ---- side-effecting: deliberately invalid params, error branch must be honest ----
   { name: 'SendPayment (invalid asset -> honest error)', send: '{"type":"SendPayment","payload":{"asset":"nonexistent-asset","to":"x","amount_base":1}}' },
