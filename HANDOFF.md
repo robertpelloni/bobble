@@ -390,3 +390,18 @@ Coordinator identity: **[pi coding agent in C:/Users/hyper/workspace/bobble on t
 **Full rig runbook now in DEPLOY.md "Bobcoin Live Rig"** (ports 4200/8081, SYSTEM_GENESIS bootstrap, game-server /mint theater warning, demurrage note).
 
 **Still blocked on the user (unchanged):** Matrix credentials (M8), staged mainnet wallet, GitHub Actions billing, muse.ai re-login + Edge CDP flag. The payment roadmap is now fully proven on live local chains for both assets.
+
+## Session 2026-12-08 (post-v1.20.13 audit cycles) — [pi coding agent in C:\Users\hyper\workspace\bobble] — governance & audit pass
+
+Four bounded cycles after the BOB proof, all pushed:
+
+1. **bobcoin tray fix** (bobcoin repo `e6ee20bd`): `scripts/system_tray.py` crashed on headless startup — status dump used `PORTS[svc]` for keys living in `SP1_PORTS` (KeyError). Also deduped three copy-pasted status printers and added `LATTICE_PORT` env override so the tray probes the lattice's real port.
+2. **Batch-script validation** (bobble `638857a`): `omnicore.ps1`/`omnicore.sh` verified consistent with `scripts/README.md` (six commands, both platforms). The pairs are platform twins BY DESIGN (Windows: `Invoke-BelowNormal` + OpenSSL VC linker fix; POSIX: `nice -n 10`) — do not "unify" these.
+3. **VISION.md expansion** (bobble `bb477c0`): was a 15-line skeleton predating the payments era; now carries the honesty contract, money-math philosophy, unhosted-crypto stance, and live-proof doctrine.
+
+**Non-obvious lessons for successors:**
+- Docs drift silently behind code. `VISION.md` passed casual glances for months while missing the entire payments architecture — the doc-governance sweep is what caught it. Re-run it after any era-defining feature.
+- Verifying CLI output through a pipe can FALSE-NEGATIVE: Python block-buffers stdout to a pipe and dies with the buffer. Use `python -u` AND redirect to a file (`> log 2>&1`) then read the file — that combination is the only reliable capture for short-lived scripts in Git Bash.
+- Windows `timeout.exe` is a SLEEP command, not coreutils — but Git Bash usually shadows it with `/usr/bin/timeout`. `command -v timeout` settles which one you have before debugging phantom hangs.
+
+**Standing state:** bobble `bb477c0` (v1.20.13), bobcoin `e6ee20bd`, all suites green, both assets live-proven (XMR `c35051bf…`, BOB `542c158d…`, both `sent → confirmed`). Blocked inputs unchanged: Matrix creds (M8), staged mainnet wallet-rpc, Actions billing, muse.ai/Edge CDP.
