@@ -1,6 +1,6 @@
 [package]
 name = "omnicore-engine"
-version = "1.20.15"
+version = "1.20.16"
 edition = "2021"
 
 [dependencies]
@@ -15,12 +15,18 @@ serde = { version = "1.0", features = ["derive"] }
 # keys in insertion order (JS semantics), float_roundtrip makes parsing
 # correctly-rounded (JS/Python parity). Found by scripts/consensus-fuzz.mjs.
 serde_json = { version = "1.0", features = ["preserve_order", "float_roundtrip"] }
-matrix-sdk = "0.7"
+matrix-sdk = { version = "0.20", default-features = false, features = ["rustls-aws-lc-rs"] }
 tokio-tungstenite = "0.21"
 chacha20poly1305 = "0.10"
 sha2 = "0.10"
 futures-util = "0.3"
-serenity = { version = "0.12", default-features = false, features = ["client", "gateway", "rustls_backend", "model"] }
+# TLS backend is native-tls (schannel/openssl), deliberately NOT rustls_backend:
+# serenity 0.12 pins tokio-tungstenite 0.21, whose rustls 0.22 / rustls-webpki
+# 0.102 chain carries a HIGH advisory (webpki CRL BIT STRING panic) with no
+# in-range fix (dependabot 2026-12-09). The daemon's own ws:// server needs no
+# TLS at all; reqwest below keeps the fixed rustls 0.23 chain for HTTP.
+# Revisit when serenity 0.13 (newer tungstenite) lands.
+serenity = { version = "0.12", default-features = false, features = ["client", "gateway", "native_tls_backend", "model"] }
 # Payments (payments.rs): HTTP JSON-RPC for monero-wallet-rpc and the
 # bobcoin-consensus node; reqwest matches the version serenity/matrix-sdk pull.
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

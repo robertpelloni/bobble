@@ -1,4 +1,4 @@
-# OmniCore User Manual (v1.20.15)
+# OmniCore User Manual (v1.20.16)
 
 One page. Everything is on it — there are no other dashboard pages to find.
 
@@ -58,7 +58,7 @@ The native tray icon (created by Tauri) is always available, even with the windo
 3. Try **Probe all** to recover degraded circuits, then **Retry outbox** for queued messages; confirm the header says **Engine active** (not paused).
 4. On Windows builds from source, SQLCipher needs `OPENSSL_DIR` set — the PowerShell launcher does this automatically (see `scripts/README.md`). Note the daemon uses port **18765** (8765 was already occupied on the reference machine).
 
-### Daemon wire contract (v1.20.15 — derived from the serde enums in `server.rs`; drift-checked by `scripts/wire-contract-conformance.mjs`, live-checked by `scripts/daemon-commands.mjs`)
+### Daemon wire contract (v1.20.16 — derived from the serde enums in `server.rs`; drift-checked by `scripts/wire-contract-conformance.mjs`, live-checked by `scripts/daemon-commands.mjs`)
 
 Requests are `{"type":"<Command>"}` or `{"type":"<Command>","payload":{…}}`;
 responses are `{"status":"Ok","data":{"message","details"}}` or

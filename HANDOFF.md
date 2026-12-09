@@ -445,3 +445,19 @@ Validation was negative-first: a doctored MANUAL copy (row deleted, field rename
 - A conformance kit that has never fired is unproven. Always negative-test drift detectors before trusting their green.
 
 **Standing state:** bobble main (v1.20.15, this commit), bobcoin `a1991135` (consensus-critical `Block.js`/`Lattice.js`/`cryptoUtils.js` unchanged since `e6ee20bd` — fuzz vectors remain valid against the live oracle), all suites green. Blocked inputs unchanged: Matrix/signald/Discord creds (M8 live bridge), staged mainnet wallet-rpc (mainnet payment proof), GitHub Actions billing (CI), muse.ai re-login (the open tab shows the logged-out landing page — `?aymh_complete=1` is NOT a completed login).
+
+## Session 2026-12-09 (v1.20.16) — [pi coding agent in C:\Users\hyper\workspace\bobble] — Dependency security pass (13 GitHub Dependabot alerts)
+
+**Shipped: 12 of 13 Dependabot alerts closed (1 high, 6 moderate, 6 low at start), full suite green (161 engine + 24 desktop + 4 mobile amount tests).** The high came from serenity's `rustls_backend` feature, which dragged in tokio-tungstenite 0.21 → rustls 0.22 → rustls-webpki 0.102.8 (CRL BIT STRING panic DoS) with no in-range fix anywhere in that branch. serenity now uses `native_tls_backend` (schannel on Windows) — the whole vulnerable branch left the tree; only the fixed rustls 0.23.46 / rustls-webpki 0.103.17 remain (reqwest's, for HTTPS). The daemon's `ws://` server needs no TLS at all.
+
+**matrix-sdk 0.7 → 0.20** with `default-features = false` + `rustls-aws-lc-rs` closes the 2 low matrix-sdk-base alerts (malicious join_rules DoS, `normalized_power_level` panic) and the medium matrix-sdk-crypto identity-rotation alert (the e2e feature is no longer pulled in — `matrix-sdk-crypto` is gone from the lock entirely). Bridge code unchanged: still the honest client-construction skeleton, same public API surface.
+
+**minimatch ×2 moderate** (globparts DoS, `escape()` mismatch) closed via `overrides: {minimatch: ^11.0.12}` in omnicore-mobile (expo → @expo/fingerprint chain). `npm audit` = 0 vulnerabilities in both npm workspaces.
+
+**Remaining, accepted with rationale: glib 0.18.5 (medium, `VariantStrIter` unsoundness).** It is a Linux-target-only transitive of tauri 2.12's tray stack (libappindicator → gtk 0.18), it is not in the Windows build at all, and it cannot be fixed from our side — tauri pins its GTK stack to glib 0.18 and only tauri upstream can move it. Revisit when tauri ships a glib 0.20 GTK stack.
+
+**Two non-obvious lessons:**
+- **`OPENSSL_DIR` alone is not enough on Windows with the Shining Light OpenSSL layout** — import libs live in `lib\VC\x64\MD`, not `lib\`, so a fresh `target/` dies at link with LNK1181 (`libcrypto.lib`) even with `OPENSSL_DIR` set. `scripts/omnicore.ps1` already knew this (`Set-OpenSslIfNeeded`); the `scripts/README.md` raw-cargo snippet didn't, and bash runs had no equivalent. Both are now documented. If you see LNK1181 after `cargo clean`, it's the lib dir, not a missing install.
+- **Cargo feature resolution is a security surface.** Turning a backend feature (`rustls_backend` → `native_tls_backend`) or default-features off can delete an entire vulnerable subtree from the lock in one commit — check `cargo tree -i <crate>@<version>` before and after; the advisory is only *fixed* when the tree says "nothing to print".
+
+**Standing state:** bobble main (v1.20.16, this commit), bobcoin `a1991135` unchanged (fuzz vectors valid), all suites green, `npm audit` clean both workspaces, Dependabot backlog down to the single upstream-blocked glib advisory. Blocked inputs unchanged: Matrix/signald/Discord creds (M8 live bridge), staged mainnet wallet-rpc (mainnet payment proof), GitHub Actions billing (CI), muse.ai re-login (the open tab shows the logged-out landing page — `?aymh_complete=1` is NOT a completed login).

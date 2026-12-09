@@ -19,6 +19,10 @@ Legacy single-purpose scripts (`build.sh`, `test.sh`, `dev.sh`, `run.sh`) were b
 
 ```powershell
 $env:OPENSSL_DIR = 'C:\Program Files\OpenSSL-Win64'
+# This OpenSSL layout keeps its import libs in lib\VC\x64\MD — without these
+# two, a fresh target dir dies at link time with LNK1181 (libcrypto.lib).
+$env:OPENSSL_LIB_DIR = 'C:\Program Files\OpenSSL-Win64\lib\VC\x64\MD'
+$env:OPENSSL_INCLUDE_DIR = 'C:\Program Files\OpenSSL-Win64\include'
 cargo test --workspace
 ```
 
