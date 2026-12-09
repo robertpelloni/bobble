@@ -18,6 +18,9 @@ const URL_ = process.argv[2] || 'ws://127.0.0.1:18765';
 const cases = [
   // ---- control / read-only: valid, side-effect free ----
   { name: 'GetStatus', send: '{"type":"GetStatus"}' },
+  // GetIdentity answers with the daemon host's real Ed25519 card, or a
+  // verbatim error when no identity is attached (never a demo card).
+  { name: 'GetIdentity', send: '{"type":"GetIdentity"}' },
   { name: 'GetWalletStatus', send: '{"type":"GetWalletStatus"}' },
   { name: 'GetPayments', send: '{"type":"GetPayments","payload":{}}' },
   // Unit variant: the payload field must be OMITTED entirely — sending

@@ -55,13 +55,11 @@ const KNOWN_THEATER = [
     allowed: 'Same stand-in status as above; the module never claims to produce security, only deterministic state transitions.',
     retire: 'Real Double Ratchet KDF (HKDF-SHA256 per the Signal spec) when the crypto milestone lands.',
   },
-  {
-    id: 'mobile-placeholder-fingerprint',
-    pattern: /E8B2:3F1A:99C0:D44E/,
-    why: 'SettingsScreen ships a hardcoded demo fingerprint + .onion address in useState defaults.',
-    allowed: 'DEBATED — see doc-overclaim fix in v1.20.19; the screen labels them and they are overwritten by real daemon data when connected.',
-    retire: 'Load real values from the daemon on mount and show "not connected" when absent.',
-  },
+  // RETIRED 2026-12-09 (v1.20.20): mobile-placeholder-fingerprint — the
+  // hardcoded demo fingerprint / .onion in mobile SettingsScreen was replaced
+  // by a real GetIdentity daemon RPC (Ed25519 card, honest "not connected")
+  // and the desktop persists its identity seed in key_store. Theater removed,
+  // not re-allowed.
 ];
 
 // Patterns whose mere presence is always a failure (no allowlist entry possible):

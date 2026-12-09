@@ -87,6 +87,7 @@ a non-string/number `id` (object, bool, array) is dropped, never reflected.
 | Command | Payload fields | Notes |
 |---|---|---|
 | `GetStatus` | *(none)* | Liveness + bind info. |
+| `GetIdentity` | *(none)* | `details`: `{unified_id, display_name, fingerprint, algorithm, verified}` — the daemon host's real Ed25519 card (fingerprint = public key). Errors honestly when no identity is attached (`set_identity` never called). |
 | `GetWalletStatus` | *(none)* | `details`: `[{asset, connected, address, balance_base, unlocked_base, error}]`. |
 | `GetPayments` | `thread_id?: i64` | `null`/omitted lists all rows, newest first. |
 | `CheckPaymentConfirmations` | *(none — unit variant)* | Promotes `sent → confirmed`. **Gotcha:** sending `"payload":{}` is an error (`invalid type: map, expected unit`) — omit the field entirely. |

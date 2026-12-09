@@ -240,6 +240,10 @@ pub mod state {
         // RPCs (GetPayments / CreatePaymentRequest) see the same rows —
         // Arc because the server outlives any single command frame.
         pub db: std::sync::Arc<Mutex<Option<omnicore_engine::db::Database>>>,
+        // Cached identity keypair (seed persisted in key_store as
+        // ("identity", "local_user", "ed25519_seed") so the fingerprint is
+        // stable across restarts). None until first use.
+        pub identity_key: Mutex<Option<omnicore_engine::identity::IdentityKeypair>>,
         pub activity: Mutex<Vec<ActivityEvent>>,
         // Group channels live in the real FederationManager (vector clocks,
         // members, event history), not a UI-local list.
@@ -433,6 +437,7 @@ pub mod state {
                 daemon: tokio::sync::RwLock::new(omnicore_engine::server::WebSocketServer::new("127.0.0.1", 18765)),
                 daemon_listener_started: Mutex::new(false),
                 db: std::sync::Arc::new(Mutex::new(None)),
+                identity_key: Mutex::new(None),
                 activity: Mutex::new(vec![
                     ActivityEvent { id: "evt_1".to_string(), kind: "DISPATCH_OK".to_string(), detail: "msg_1 routed to Alice Montgomery via Signal IPC (12 ms)".to_string(), timestamp: "10:43 AM".to_string() },
                     ActivityEvent { id: "evt_2".to_string(), kind: "MULTI_ROUTE".to_string(), detail: "msg_2 dual-path Signal primary, Matrix fallback armed".to_string(), timestamp: "10:43 AM".to_string() },
@@ -909,6 +914,12 @@ async fn init_engine(app: AppHandle, state: State<'_, AppState>) -> Result<Strin
         // Hand the shared ledger to the daemon so mobile/CLI clients can
         // read the same payment rows through GetPayments / CreatePaymentRequest.
         state.daemon.write().await.set_ledger(state.db.clone());
+        // Attach the host's real identity so GetIdentity answers with the
+        // persisted fingerprint instead of a demo card (mobile Settings
+        // renders "not connected" only when this was never called).
+        if let Ok(card) = local_identity_card(&state) {
+            state.daemon.write().await.set_identity(card);
+        }
     }
     // Apply any federation snapshot restored from the DB.
     let pending_federation = { state.pending_federation.lock().unwrap().take() };
@@ -1356,10 +1367,7 @@ fn set_routing_profile(state: State<'_, AppState>, profile_id: String) -> String
 
 #[tauri::command]
 fn get_security_status(state: State<'_, AppState>) -> SecurityStatus {
-    use std::collections::HashMap;
-    let mut mappings = HashMap::new();
-    mappings.insert(omnicore_engine::models::ProtocolKind::Signal, "alice_unified_1".to_string());
-    let card = omnicore_engine::identity::IdentityCard::new("local_user", "Local User", "e8b23f1a99c0d44e71b8502c129afe88", mappings);
+    let card = local_identity_card(&state).expect("identity card construction cannot fail");
     let tor_on = *state.tor_enabled.lock().unwrap();
     let mut tor = omnicore_engine::tor::TorManager::new(omnicore_engine::tor::TorConfig::default());
     let tor_status = if tor_on { let _ = tor.connect_proxy(); format!("{:?}", tor.status()) } else { "Disabled".to_string() };
@@ -1388,11 +1396,53 @@ fn backup_key() -> Vec<u8> {
     std::env::var("OMNICORE_DB_KEY").unwrap_or_else(|_| "omnicore-local-dev-key".to_string()).into_bytes()
 }
 
-fn local_identity_card() -> omnicore_engine::identity::IdentityCard {
+/// The daemon host's identity keypair, cached for the process lifetime.
+///
+/// The seed is loaded from the SQLCipher key_store (protocol "identity") so
+/// the FINGERPRINT IS STABLE across restarts — a fingerprint that changes on
+/// every launch cannot be used for out-of-band verification. First run
+/// generates a real Ed25519 seed and persists it; when no DB is open (tests,
+/// pre-init commands) an ephemeral keypair is used and callers must treat the
+/// fingerprint as session-only.
+fn local_identity_keypair(state: &AppState) -> omnicore_engine::identity::IdentityKeypair {
+    if let Some(kp) = state.identity_key.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        return kp.clone();
+    }
+    let kp = {
+        let db_guard = state.db.lock().unwrap_or_else(|e| e.into_inner());
+        let stored = db_guard
+            .as_ref()
+            .and_then(|db| db.get_key_material("identity", "local_user", "ed25519_seed").ok().flatten())
+            .filter(|b| b.len() == 32);
+        match stored {
+            Some(bytes) => {
+                let mut seed = [0u8; 32];
+                seed.copy_from_slice(&bytes);
+                omnicore_engine::identity::IdentityKeypair::from_seed(seed)
+            }
+            None => {
+                // First run (or no DB): generate once and persist so the
+                // fingerprint survives restarts. getrandom fails closed —
+                // we never fall back to fake entropy for identity keys.
+                let kp = omnicore_engine::identity::IdentityKeypair::generate()
+                    .expect("OS entropy unavailable — cannot generate identity key");
+                if let Some(db) = db_guard.as_ref() {
+                    let _ = db.save_key_material("identity", "local_user", "ed25519_seed", &kp.seed_bytes());
+                }
+                kp
+            }
+        }
+    };
+    *state.identity_key.lock().unwrap_or_else(|e| e.into_inner()) = Some(kp.clone());
+    kp
+}
+
+fn local_identity_card(state: &AppState) -> Result<omnicore_engine::identity::IdentityCard, String> {
     use std::collections::HashMap;
     let mut mappings = HashMap::new();
     mappings.insert(omnicore_engine::models::ProtocolKind::Signal, "alice_unified_1".to_string());
-    omnicore_engine::identity::IdentityCard::new("local_user", "Local User", "e8b23f1a99c0d44e71b8502c129afe88", mappings)
+    let keypair = local_identity_keypair(state);
+    Ok(omnicore_engine::identity::IdentityCard::new("local_user", "Local User", &keypair, mappings))
 }
 
 fn create_backup_inner(state: &AppState) -> Result<BackupSummary, String> {
@@ -1441,8 +1491,8 @@ fn verify_backup(state: State<'_, AppState>) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn get_identity_qr() -> Result<String, String> {
-    local_identity_card().to_qr_payload().map_err(|e| e.to_string())
+fn get_identity_qr(state: State<'_, AppState>) -> Result<String, String> {
+    local_identity_card(&state)?.to_qr_payload().map_err(|e| e.to_string())
 }
 
 /// Imports a peer identity card from a QR payload (`omnicore://identity?…`)
@@ -1557,11 +1607,8 @@ fn consume_prekey(state: State<'_, AppState>) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn export_identity_card() -> Result<String, String> {
-    use std::collections::HashMap;
-    let mut mappings = HashMap::new();
-    mappings.insert(omnicore_engine::models::ProtocolKind::Signal, "alice_unified_1".to_string());
-    let card = omnicore_engine::identity::IdentityCard::new("local_user", "Local User", "e8b23f1a99c0d44e71b8502c129afe88", mappings);
+fn export_identity_card(state: State<'_, AppState>) -> Result<String, String> {
+    let card = local_identity_card(&state)?;
     card.export_json().map_err(|e| e.to_string())
 }
 
@@ -2522,7 +2569,7 @@ mod tests {
         assert!(verified.contains("checksums OK"), "verified: {}", verified);
         assert!(verified.contains("4 contact(s)"), "verified: {}", verified);
         // QR payload round-trips the identity card scheme.
-        let qr = crate::local_identity_card().to_qr_payload().unwrap();
+        let qr = crate::local_identity_card(&state).unwrap().to_qr_payload().unwrap();
         assert!(qr.starts_with("omnicore://identity?data="));
     }
 
@@ -2665,7 +2712,8 @@ mod tests {
         let before = state.contacts.lock().unwrap().len();
         let mut mappings = HashMap::new();
         mappings.insert(omnicore_engine::models::ProtocolKind::Matrix, "@eve:matrix.org".to_string());
-        let card = omnicore_engine::identity::IdentityCard::new("eve_unified", "Eve Pairing", "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890", mappings);
+        let keypair = omnicore_engine::identity::IdentityKeypair::from_seed([21u8; 32]);
+        let card = omnicore_engine::identity::IdentityCard::new("eve_unified", "Eve Pairing", &keypair, mappings);
         // QR payload imports, verifies, and adds exactly one contact.
         let qr = card.to_qr_payload().unwrap();
         let imported = crate::import_identity_card_inner(&state, &qr).expect("QR import should succeed");
@@ -2677,7 +2725,8 @@ mod tests {
         assert_eq!(again.unified_id, "eve_unified");
         assert_eq!(state.contacts.lock().unwrap().len(), before + 1);
         // Raw JSON export imports too.
-        let card2 = omnicore_engine::identity::IdentityCard::new("frank_unified", "Frank Pairing", "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef", HashMap::new());
+        let keypair2 = omnicore_engine::identity::IdentityKeypair::from_seed([22u8; 32]);
+        let card2 = omnicore_engine::identity::IdentityCard::new("frank_unified", "Frank Pairing", &keypair2, HashMap::new());
         let json = card2.export_json().unwrap();
         assert!(crate::import_identity_card_inner(&state, &json).is_ok());
         // Tampered JSON (name changed after signing) and garbage fail closed.

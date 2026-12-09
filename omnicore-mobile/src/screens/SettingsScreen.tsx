@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { daemon } from '../services/daemon';
 import { type SurfaceMode } from '../lib/uiMode';
 import {
@@ -26,14 +26,33 @@ export const SettingsScreen: React.FC<{
     daemon.setEndpoint(url);
   };
   const [torEnabled, setTorEnabled] = useState(true);
-  const [onionAddress, setOnionAddress] = useState(
-    'omnicore3x7abc1234567890abcdefghijklmnopqrstuvwxyz234567.onion'
-  );
-  // Read-only display value (the real fingerprint comes from the engine's key
-  // store); no setter needed — the field is intentionally not editable.
-  const [identityFingerprint] = useState(
-    'E8B2:3F1A:99C0:D44E:71B8:502C:129A:FE88'
-  );
+  // Real identity comes from the daemon's GetIdentity RPC (Ed25519 card
+  // persisted in the desktop's SQLCipher key_store). While offline — or on a
+  // daemon with no identity attached — the field says exactly that instead of
+  // showing a demo fingerprint (the old placeholder was theater).
+  const [identityFingerprint, setIdentityFingerprint] = useState<string | null>(null);
+  const [identityNote, setIdentityNote] = useState('Connecting to daemon…');
+  useEffect(() => {
+    let cancelled = false;
+    daemon.call('GetIdentity', {}).then((r) => {
+      if (cancelled) return;
+      if (r.ok && r.details && typeof r.details === 'object') {
+        const d = r.details as { fingerprint?: string; verified?: boolean };
+        if (d.fingerprint) {
+          setIdentityFingerprint(d.fingerprint);
+          setIdentityNote(d.verified ? 'Ed25519 card signature verified' : 'Card signature INVALID — do not trust this fingerprint');
+          return;
+        }
+      }
+      setIdentityFingerprint(null);
+      setIdentityNote(r.ok ? 'Daemon returned no identity details' : `Daemon: ${r.error ?? 'no identity attached'}`);
+    }).catch((e) => {
+      if (cancelled) return;
+      setIdentityFingerprint(null);
+      setIdentityNote(`Daemon unreachable: ${e}`);
+    });
+    return () => { cancelled = true; };
+  }, []);
   const [backupSync, setBackupSync] = useState(true);
 
   return (
@@ -88,12 +107,10 @@ export const SettingsScreen: React.FC<{
             />
           </View>
           <Text style={[styles.label, { marginTop: 12 }]}>Node .onion Address</Text>
-          <TextInput
-            style={[styles.input, styles.monoInput]}
-            value={onionAddress}
-            onChangeText={setOnionAddress}
-            editable={false}
-          />
+          <Text style={styles.rowDesc}>
+            No onion service is configured yet — this app routes outbound traffic
+            through the Tor SOCKS5 proxy above when enabled.
+          </Text>
         </View>
 
         <View style={styles.section}>
@@ -101,9 +118,10 @@ export const SettingsScreen: React.FC<{
           <Text style={styles.label}>Ed25519 Root Fingerprint</Text>
           <TextInput
             style={[styles.input, styles.monoInput]}
-            value={identityFingerprint}
+            value={identityFingerprint ?? '— not available —'}
             editable={false}
           />
+          <Text style={styles.rowDesc}>{identityNote}</Text>
           <TouchableOpacity style={styles.actionButton}>
             <Text style={styles.actionButtonText}>Export Identity Card (JSON)</Text>
           </TouchableOpacity>

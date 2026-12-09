@@ -18,6 +18,11 @@ use tokio::sync::{mpsc, RwLock};
 #[serde(tag = "type", content = "payload")]
 pub enum DaemonRequest {
     GetStatus,
+    /// Real identity summary of the daemon host: `unified_id`, `display_name`,
+    /// `fingerprint` (real Ed25519 public key, formatted), `verified` (the
+    /// card's own signature checks out). Errors honestly when no identity is
+    /// attached (`set_identity` never called) — never a placeholder card.
+    GetIdentity,
     SendMessage {
         recipient_id: String,
         content: String,
@@ -118,6 +123,9 @@ pub struct WebSocketServer {
     // Arc<Mutex<...>> because rusqlite's Connection is Send + !Sync; RPC
     // handlers must scope the lock and never hold it across `.await`.
     ledger: Option<Arc<std::sync::Mutex<Option<crate::db::Database>>>>,
+    // Real identity card of the daemon host (attached by the embedder via
+    // set_identity). GetIdentity refuses to fabricate a card when absent.
+    identity: Option<Arc<crate::identity::IdentityCard>>,
 }
 
 impl std::fmt::Debug for WebSocketServer {
@@ -145,6 +153,7 @@ impl WebSocketServer {
             router: None,
             payments: None,
             ledger: None,
+            identity: None,
         }
     }
 
@@ -163,6 +172,13 @@ impl WebSocketServer {
     /// as the desktop payment commands.
     pub fn set_ledger(&mut self, ledger: Arc<std::sync::Mutex<Option<crate::db::Database>>>) {
         self.ledger = Some(ledger);
+    }
+
+    /// Attaches the daemon host's real identity card for GetIdentity.
+    /// Deliberately optional: an unattached daemon answers with an error
+    /// rather than fabricating a demo identity.
+    pub fn set_identity(&mut self, identity: crate::identity::IdentityCard) {
+        self.identity = Some(Arc::new(identity));
     }
 
     pub fn url(&self) -> String {
@@ -384,6 +400,26 @@ impl WebSocketServer {
                     "running": self.is_running,
                     "bind": self.url(),
                 })),
+            },
+            // Identity is host-real or absent: an error here is the honest
+            // answer for a daemon without an attached card, and clients
+            // (mobile Settings) render "not connected" instead of a demo
+            // fingerprint.
+            DaemonRequest::GetIdentity => match &self.identity {
+                Some(card) => DaemonResponse::Ok {
+                    message: format!("Identity {} ({})", card.display_name, card.unified_id),
+                    details: Some(serde_json::json!({
+                        "unified_id": card.unified_id,
+                        "display_name": card.display_name,
+                        "fingerprint": card.fingerprint.formatted_fingerprint,
+                        "algorithm": card.fingerprint.algorithm,
+                        "verified": card.verify_signature(),
+                    })),
+                },
+                None => DaemonResponse::Error {
+                    code: 503,
+                    reason: "no identity attached to this daemon (set_identity was never called)".to_string(),
+                },
             },
             DaemonRequest::SendMessage {
                 recipient_id,
