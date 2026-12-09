@@ -304,45 +304,69 @@ impl PayloadFragmenter {
 }
 
 /// Cryptographic delivery acknowledgment receipt confirming message arrival at the final recipient node.
+///
+/// Signed with the recipient's real Ed25519 identity key (RFC 8032). The
+/// pre-v1.20.21 "signature" was an unkeyed FNV-1a over nonce+protocol only —
+/// anyone who could see a message could forge a receipt that "verified", and
+/// recipient_id/timestamp weren't covered at all. The signature now covers
+/// every field and verification checks it against the embedded signer key.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct DeliveryReceipt {
     pub nonce: String,
     pub recipient_id: String,
     pub protocol: ProtocolKind,
     pub received_timestamp_sec: u64,
+    /// Hex Ed25519 public key of the acknowledging recipient.
+    pub signer_public_key: String,
     pub signature: String,
 }
 
 impl DeliveryReceipt {
-    /// Generates a delivery receipt signed with a simulated recipient key.
-    pub fn generate(nonce: &str, recipient_id: &str, protocol: ProtocolKind, timestamp_sec: u64) -> Self {
-        let mut sum: u64 = 0xcbf29ce484222325;
-        for &b in nonce.as_bytes() {
-            sum ^= b as u64;
-            sum = sum.wrapping_mul(0x100000001b3);
-        }
-        sum ^= protocol as u64;
-        sum = sum.wrapping_mul(0x100000001b3);
+    /// Canonical payload covered by the signature: every semantic field, so
+    /// tampering with any of them invalidates it.
+    fn canonical_payload(&self) -> String {
+        format!(
+            "receipt:{}:{}:{}:{}",
+            self.nonce, self.recipient_id, self.protocol.as_str(), self.received_timestamp_sec
+        )
+    }
 
-        Self {
+    /// Generates a delivery receipt signed by the recipient's Ed25519 identity key.
+    pub fn generate(
+        signer: &crate::identity::IdentityKeypair,
+        nonce: &str,
+        recipient_id: &str,
+        protocol: ProtocolKind,
+        timestamp_sec: u64,
+    ) -> Self {
+        let mut receipt = Self {
             nonce: nonce.to_string(),
             recipient_id: recipient_id.to_string(),
             protocol,
             received_timestamp_sec: timestamp_sec,
-            signature: format!("{:016x}", sum),
-        }
+            signer_public_key: signer.public_key_hex(),
+            signature: String::new(),
+        };
+        receipt.signature = signer.sign_message(receipt.canonical_payload().as_bytes());
+        receipt
     }
 
-    /// Verifies the authenticity of the receipt signature.
+    /// Verifies the signature against the embedded signer key. Fail-closed on
+    /// missing/garbage fields — a receipt that cannot be checked is not a
+    /// confirmed delivery.
     pub fn verify_signature(&self) -> bool {
-        let mut sum: u64 = 0xcbf29ce484222325;
-        for &b in self.nonce.as_bytes() {
-            sum ^= b as u64;
-            sum = sum.wrapping_mul(0x100000001b3);
-        }
-        sum ^= self.protocol as u64;
-        sum = sum.wrapping_mul(0x100000001b3);
-        self.signature == format!("{:016x}", sum)
+        crate::identity::verify_ed25519(
+            &self.signer_public_key,
+            &self.signature,
+            self.canonical_payload().as_bytes(),
+        )
+    }
+
+    /// Pinned verification: the receipt must be signed by exactly the expected
+    /// recipient key. A signature from any other key fails even if internally
+    /// consistent.
+    pub fn verify_signature_for(&self, expected_signer_pubkey_hex: &str) -> bool {
+        self.signer_public_key == expected_signer_pubkey_hex && self.verify_signature()
     }
 }
 
@@ -3881,8 +3905,14 @@ mod tests {
         assert!(!tracker.is_timed_out("nonce_abc", now + 5));
         assert!(tracker.is_timed_out("nonce_abc", now + 11));
 
-        let valid_receipt = DeliveryReceipt::generate("nonce_abc", "+1555", ProtocolKind::Signal, now + 5);
+        let signer = crate::identity::IdentityKeypair::from_seed([21u8; 32]);
+        let valid_receipt =
+            DeliveryReceipt::generate(&signer, "nonce_abc", "+1555", ProtocolKind::Signal, now + 5);
         assert!(valid_receipt.verify_signature());
+        assert!(valid_receipt.verify_signature_for(&signer.public_key_hex()));
+        // Cross-key: a receipt from another key must not pass pinned checks.
+        let other = crate::identity::IdentityKeypair::from_seed([22u8; 32]);
+        assert!(!valid_receipt.verify_signature_for(&other.public_key_hex()));
 
         // Confirming receipt before timeout succeeds
         assert!(tracker.confirm_receipt(&valid_receipt, now + 5));
@@ -3913,9 +3943,10 @@ mod tests {
         };
 
         // Receipt generator: Signal drops receipt (None), Matrix confirms receipt (Some)
+        let signer = crate::identity::IdentityKeypair::from_seed([23u8; 32]);
         let receipt_sim = |proto: ProtocolKind, nonce: &str, recipient: &str, now: u64| {
             if proto == ProtocolKind::Matrix {
-                Some(DeliveryReceipt::generate(nonce, recipient, proto, now))
+                Some(DeliveryReceipt::generate(&signer, nonce, recipient, proto, now))
             } else {
                 None // Silent drop on Signal
             }

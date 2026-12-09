@@ -198,8 +198,9 @@ impl IdentityCard {
 
 /// Ed25519 verify over raw bytes with hex-encoded key/signature. Hex parse
 /// errors and bad key lengths return false — verification must fail closed,
-/// never error its way past a check.
-fn verify_ed25519(public_key_hex: &str, signature_hex: &str, message: &[u8]) -> bool {
+/// never error its way past a check. Public so router receipts and federation
+/// events verify through the exact same primitive as identity cards.
+pub fn verify_ed25519(public_key_hex: &str, signature_hex: &str, message: &[u8]) -> bool {
     use ed25519_dalek::{Signature, Verifier, VerifyingKey};
     let pk_bytes = match hex_decode_bytes(public_key_hex) {
         Ok(b) => b,

@@ -90,48 +90,50 @@ pub struct ChannelEvent {
 }
 
 impl ChannelEvent {
-    /// Computes canonical hash over event content for cryptographic signing.
+    /// Canonical event content covered by the signature: every semantic field
+    /// plus the signer key, so nothing can be swapped after signing.
+    fn canonical_payload(&self) -> String {
+        format!(
+            "{}:{}:{}:{}:{}:{}:{}",
+            self.event_id,
+            self.channel_id,
+            self.author_id,
+            self.event_type,
+            self.payload,
+            self.timestamp,
+            self.public_key.as_deref().unwrap_or("")
+        )
+    }
+
+    /// SHA-256 content fingerprint of the canonical payload — for indexing and
+    /// dedup, NOT a signature.
     pub fn digest(&self) -> String {
-        let canonical_str = format!(
-            "{}:{}:{}:{}:{}:{}",
-            self.event_id, self.channel_id, self.author_id, self.event_type, self.payload, self.timestamp
-        );
-        let mut hash: u128 = 0xcbf29ce484222325;
-        for byte in canonical_str.as_bytes() {
-            hash ^= *byte as u128;
-            hash = hash.wrapping_mul(0x100000001b3);
-        }
-        format!("{:032x}", hash)
+        crate::backup::sha256_hex(self.canonical_payload().as_bytes())
     }
 
-    /// Signs the event using a simulated key pair identifier.
-    pub fn sign(&mut self, pubkey: &str, privkey_sim: &str) {
-        self.public_key = Some(pubkey.to_string());
-        let digest = self.digest();
-        let payload = format!("{}:{}", digest, privkey_sim);
-        let mut hash: u128 = 0xcbf29ce484222325;
-        for byte in payload.as_bytes() {
-            hash ^= *byte as u128;
-            hash = hash.wrapping_mul(0x100000001b3);
-        }
-        self.signature = Some(format!("{:032x}", hash));
+    /// Signs the event with the author's real Ed25519 identity key (RFC 8032).
+    /// The pre-v1.20.21 scheme hashed the digest with a shared "privkey_sim"
+    /// string — anyone holding that string (or guessing it) could forge events.
+    pub fn sign(&mut self, signer: &crate::identity::IdentityKeypair) {
+        self.public_key = Some(signer.public_key_hex());
+        self.signature = Some(signer.sign_message(self.canonical_payload().as_bytes()));
     }
 
-    /// Verifies the signature integrity against the author's public key.
-    pub fn verify_signature(&self, privkey_sim: &str) -> bool {
-        if let Some(ref sig) = self.signature {
-            let digest = self.digest();
-            let payload = format!("{}:{}", digest, privkey_sim);
-            let mut hash: u128 = 0xcbf29ce484222325;
-            for byte in payload.as_bytes() {
-                hash ^= *byte as u128;
-                hash = hash.wrapping_mul(0x100000001b3);
+    /// Verifies the signature against the embedded signer key. Fails closed on
+    /// missing key/signature or malformed hex.
+    pub fn verify_signature(&self) -> bool {
+        match (&self.public_key, &self.signature) {
+            (Some(pk), Some(sig)) => {
+                crate::identity::verify_ed25519(pk, sig, self.canonical_payload().as_bytes())
             }
-            let expected_sig = format!("{:032x}", hash);
-            sig == &expected_sig
-        } else {
-            false
+            _ => false,
         }
+    }
+
+    /// Pinned verification: the event must be signed by exactly this key.
+    /// A signature from any other key fails even if internally consistent.
+    pub fn verify_signature_for(&self, expected_pubkey_hex: &str) -> bool {
+        self.public_key.as_deref() == Some(expected_pubkey_hex) && self.verify_signature()
     }
 
     /// Deterministic total ordering between two events:
@@ -210,48 +212,54 @@ pub struct FederatedChannelBridgeHandover {
 }
 
 impl FederatedChannelBridgeHandover {
-    pub fn compute_digest(&self) -> String {
-        let canonical = format!(
-            "{}:{}:{}:{:?}:{:?}:{}",
+    /// Canonical handover content covered by the signature: every semantic
+    /// field including reason and fallbacks (which drive channel state), plus
+    /// the signer key, so nothing can be swapped after signing.
+    fn canonical_payload(&self) -> String {
+        let fallbacks = self
+            .fallback_protocols
+            .iter()
+            .map(|p| p.as_str())
+            .collect::<Vec<_>>()
+            .join(",");
+        format!(
+            "{}:{}:{}:{}:{}:{}:{}:{}",
             self.handover_id,
             self.channel_id,
             self.initiator_id,
-            self.from_protocol,
-            self.to_protocol,
-            self.timestamp_sec
-        );
-        let mut hash: u128 = 0xcbf29ce484222325;
-        for byte in canonical.as_bytes() {
-            hash ^= *byte as u128;
-            hash = hash.wrapping_mul(0x100000001b3);
-        }
-        format!("{:032x}", hash)
+            self.from_protocol.as_str(),
+            self.to_protocol.as_str(),
+            fallbacks,
+            self.reason,
+            self.timestamp_sec,
+        )
     }
 
-    pub fn sign(&mut self, pubkey: &str, privkey_sim: &str) {
-        self.public_key = Some(pubkey.to_string());
-        let digest = self.compute_digest();
-        let payload = format!("{}:{}", digest, privkey_sim);
-        let mut hash: u128 = 0xcbf29ce484222325;
-        for byte in payload.as_bytes() {
-            hash ^= *byte as u128;
-            hash = hash.wrapping_mul(0x100000001b3);
-        }
-        self.signature = Some(format!("{:032x}", hash));
+    /// SHA-256 content fingerprint of the canonical payload — NOT a signature.
+    pub fn compute_digest(&self) -> String {
+        crate::backup::sha256_hex(self.canonical_payload().as_bytes())
     }
 
-    pub fn verify_signature(&self, privkey_sim: &str) -> bool {
-        if self.public_key.is_none() || self.signature.is_none() {
-            return false;
+    /// Signs the handover with a real Ed25519 identity key (RFC 8032).
+    pub fn sign(&mut self, signer: &crate::identity::IdentityKeypair) {
+        self.public_key = Some(signer.public_key_hex());
+        self.signature = Some(signer.sign_message(self.canonical_payload().as_bytes()));
+    }
+
+    /// Verifies the signature against the embedded signer key (fail-closed).
+    pub fn verify_signature(&self) -> bool {
+        match (&self.public_key, &self.signature) {
+            (Some(pk), Some(sig)) => {
+                crate::identity::verify_ed25519(pk, sig, self.canonical_payload().as_bytes())
+            }
+            _ => false,
         }
-        let digest = self.compute_digest();
-        let payload = format!("{}:{}", digest, privkey_sim);
-        let mut hash: u128 = 0xcbf29ce484222325;
-        for byte in payload.as_bytes() {
-            hash ^= *byte as u128;
-            hash = hash.wrapping_mul(0x100000001b3);
-        }
-        self.signature.as_deref() == Some(&format!("{:032x}", hash))
+    }
+
+    /// Pinned verification: the handover must be signed by exactly this key.
+    /// A signature from any other key fails even if internally consistent.
+    pub fn verify_signature_for(&self, expected_pubkey_hex: &str) -> bool {
+        self.public_key.as_deref() == Some(expected_pubkey_hex) && self.verify_signature()
     }
 }
 
@@ -501,10 +509,12 @@ impl FederationManager {
         &mut self,
         channel_id: &str,
         handover: FederatedChannelBridgeHandover,
-        privkey_sim: &str,
+        expected_signer_pubkey_hex: &str,
     ) -> Result<()> {
-        if !handover.verify_signature(privkey_sim) {
-            return Err(anyhow!("Invalid handover signature: authentication check failed"));
+        if !handover.verify_signature_for(expected_signer_pubkey_hex) {
+            return Err(anyhow!(
+                "Invalid handover signature: Ed25519 check against the expected signer key failed"
+            ));
         }
 
         let channel = self
@@ -639,16 +649,27 @@ mod tests {
             signature: None,
         };
 
-        let pubkey = "alice_ed25519_pub";
-        let privkey = "secret_key_simulation_123";
+        let alice_key = crate::identity::IdentityKeypair::from_seed([7u8; 32]);
 
-        ev.sign(pubkey, privkey);
+        ev.sign(&alice_key);
         assert!(ev.signature.is_some());
-        assert!(ev.verify_signature(privkey));
+        assert!(ev.verify_signature());
+        assert!(ev.verify_signature_for(&alice_key.public_key_hex()));
+
+        // Cross-key forgery: a signature from another key must fail even when
+        // internally consistent, and claiming Alice's key must fail too.
+        let mallory_key = crate::identity::IdentityKeypair::from_seed([9u8; 32]);
+        let mut forged = ev.clone();
+        forged.signature = Some(mallory_key.sign_message(forged.canonical_payload().as_bytes()));
+        assert!(!forged.verify_signature_for(&alice_key.public_key_hex()));
+        let mut impersonation = ev.clone();
+        impersonation.public_key = Some(mallory_key.public_key_hex());
+        impersonation.signature = Some(mallory_key.sign_message(impersonation.canonical_payload().as_bytes()));
+        assert!(!impersonation.verify_signature_for(&alice_key.public_key_hex()));
 
         // Tamper with payload
         ev.payload = "Tampered message content".to_string();
-        assert!(!ev.verify_signature(privkey));
+        assert!(!ev.verify_signature());
     }
 
     #[test]
@@ -752,6 +773,8 @@ mod tests {
 
     #[test]
     fn test_cross_platform_federated_sync_and_delivery() {
+        let alice_key = crate::identity::IdentityKeypair::from_seed([1u8; 32]);
+        let bob_key = crate::identity::IdentityKeypair::from_seed([2u8; 32]);
         let mut node_signal = FederationManager::new();
         let mut node_matrix = FederationManager::new();
         let mut node_simplex = FederationManager::new();
@@ -762,7 +785,7 @@ mod tests {
         // 2. Alice sends an initial message
         let chan = node_signal.get_channel_mut("chan_cross_net").unwrap();
         let mut msg1 = chan.post_message("alice", "Bridge sync test started").unwrap();
-        msg1.sign("alice_pub", "alice_priv_key");
+        msg1.sign(&alice_key);
 
         // 3. Matrix node synchronizes channel creation and Alice's message
         node_matrix.create_channel("chan_cross_net", "Global Devs", "Multi-bridge Chat", "alice");
@@ -786,11 +809,11 @@ mod tests {
             public_key: None,
             signature: None,
         };
-        join_bob.sign("bob_pub", "bob_priv_key");
+        join_bob.sign(&bob_key);
         chan_m.apply_event(join_bob.clone()).unwrap();
 
         let mut msg2 = chan_m.post_message("bob", "ACK from Matrix bridge").unwrap();
-        msg2.sign("bob_pub", "bob_priv_key");
+        msg2.sign(&bob_key);
         // Update signed event in chan_m history so missing events contains the signature
         if let Some(last) = chan_m.event_history.last_mut() {
             *last = msg2.clone();
@@ -826,10 +849,12 @@ mod tests {
             assert_eq!(hist_mat[i].event_id, hist_smp[i].event_id);
         }
 
-        // Verify signatures of delivered messages
-        assert!(hist_smp[0].verify_signature("alice_priv_key"));
-        assert!(hist_smp[1].verify_signature("bob_priv_key"));
-        assert!(hist_smp[2].verify_signature("bob_priv_key"));
+        // Verify signatures of delivered messages (pinned to each author's key)
+        assert!(hist_smp[0].verify_signature_for(&alice_key.public_key_hex()));
+        assert!(hist_smp[1].verify_signature_for(&bob_key.public_key_hex()));
+        assert!(hist_smp[2].verify_signature_for(&bob_key.public_key_hex()));
+        // Cross-key check: Alice's key must not validate Bob's events.
+        assert!(!hist_smp[1].verify_signature_for(&alice_key.public_key_hex()));
     }
 
     #[tokio::test]
@@ -1002,6 +1027,8 @@ mod tests {
             signature: None,
         }).unwrap();
 
+        let alice_key = crate::identity::IdentityKeypair::from_seed([3u8; 32]);
+        let bob_key = crate::identity::IdentityKeypair::from_seed([4u8; 32]);
         // 1. Non-admin (bob) attempts handover -> rejected
         let mut bob_handover = FederatedChannelBridgeHandover {
             handover_id: "ho_unauthorized".to_string(),
@@ -1015,8 +1042,10 @@ mod tests {
             public_key: None,
             signature: None,
         };
-        bob_handover.sign("bob_pub", "bob_secret");
-        assert!(mgr.handover_channel_bridge("chan_handover_test", bob_handover, "bob_secret").is_err());
+        bob_handover.sign(&bob_key);
+        assert!(mgr
+            .handover_channel_bridge("chan_handover_test", bob_handover, &bob_key.public_key_hex())
+            .is_err());
 
         // 2. Admin (alice) proposes handover from Signal to Matrix
         let mut alice_handover = FederatedChannelBridgeHandover {
@@ -1031,8 +1060,8 @@ mod tests {
             public_key: None,
             signature: None,
         };
-        alice_handover.sign("alice_pub", "alice_secret");
-        mgr.handover_channel_bridge("chan_handover_test", alice_handover, "alice_secret")
+        alice_handover.sign(&alice_key);
+        mgr.handover_channel_bridge("chan_handover_test", alice_handover, &alice_key.public_key_hex())
             .expect("Admin bridge handover should succeed");
 
         // Verify channel state updated
@@ -1051,7 +1080,7 @@ mod tests {
 
         let chan_mut = mgr.get_channel_mut("chan_handover_test").unwrap();
         let mut msg_ev = chan_mut.post_message("alice", "Hello on the migrated Matrix bridge!").unwrap();
-        msg_ev.sign("alice_pub", "alice_secret");
+        msg_ev.sign(&alice_key);
 
         let delivery = mgr
             .broadcast_event_with_bridge_handover("chan_handover_test", &msg_ev, &router)

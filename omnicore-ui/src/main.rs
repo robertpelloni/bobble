@@ -1676,13 +1676,12 @@ async fn create_channel(state: State<'_, AppState>, name: String, topic: String,
     Ok(create_federated_channel(&state, &name, &topic, &bridge_protocol).await)
 }
 
-/// Simulated local signing key for handovers. The engine's handover
-/// signature scheme is itself simulated (see federation.rs sign/verify);
-/// this is labeled as such in Activity rather than presented as production crypto.
-const LOCAL_HANDOVER_KEY: &str = "omnicore-local-handover-key-sim";
-
 async fn perform_handover(state: &AppState, channel_id: &str, to_protocol: &str) -> Result<ChannelInfo, String> {
     let to = omnicore_engine::models::ProtocolKind::from_str_name(to_protocol).ok_or_else(|| format!("Unknown protocol '{}'", to_protocol))?;
+    // Handovers are signed with the real local Ed25519 identity key (same
+    // persisted key as the identity card / fingerprint), verified by the
+    // engine against the pinned public key.
+    let signer = local_identity_keypair(state);
     let mut mgr = state.federation.lock().await;
     let from = mgr.get_channel(channel_id).and_then(|c| c.active_bridge).unwrap_or(omnicore_engine::models::ProtocolKind::Matrix);
     if from == to {
@@ -1700,11 +1699,11 @@ async fn perform_handover(state: &AppState, channel_id: &str, to_protocol: &str)
         public_key: None,
         signature: None,
     };
-    handover.sign("local_user_pubkey_sim", LOCAL_HANDOVER_KEY);
-    mgr.handover_channel_bridge(channel_id, handover, LOCAL_HANDOVER_KEY).map_err(|e| e.to_string())?;
+    handover.sign(&signer);
+    mgr.handover_channel_bridge(channel_id, handover, &signer.public_key_hex()).map_err(|e| e.to_string())?;
     let info = channel_to_info(mgr.get_channel(channel_id).ok_or("Channel vanished after handover")?);
     drop(mgr);
-    push_activity(state, "BRIDGE_HANDOVER", format!("#{} migrated {} -> {} (signed, simulated key)", info.name, from.as_str(), to.as_str()));
+    push_activity(state, "BRIDGE_HANDOVER", format!("#{} migrated {} -> {} (signed, Ed25519 local identity)", info.name, from.as_str(), to.as_str()));
     persist_federation_snapshot(state).await;
     Ok(info)
 }
