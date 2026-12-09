@@ -23,3 +23,5 @@ cargo test --workspace
 ```
 
 Heavy builds are throttled so the machine stays responsive: Windows runs them at BelowNormal priority (`Invoke-BelowNormal`), the POSIX launcher uses `nice -n 10`. The two launchers are platform twins by design — Windows-only helpers (OpenSSL VC linker setup, BelowNormal) and POSIX equivalents (nice) intentionally differ.
+
+| Full RPC command coverage (every daemon command + envelope abuse) | — | `node scripts/daemon-commands.mjs [ws://127.0.0.1:18765]` |
