@@ -2,6 +2,21 @@
 
 Summarize everything learned during the session that was not obvious at the start. Document the entire session history, findings, structural shifts, and system memories.
 
+## Session 2026-12-09 (v1.20.18 + v1.20.19) — [pi coding agent in C:\Users\hyper\workspace\bobble] — UI parity program + reality-audit theater detector
+
+**Shipped in two releases:**
+
+- **v1.20.18 — UI parity program.** `docs/ai/design/ui-parity.md` catalogs every element of the seven reference messengers (WhatsApp, Telegram, Signal, Discord, Slack, iMessage, Messenger) mapped to OmniCore equivalents in a **Parity** tier (competitor-equal) and an **Omni** tier (machinery competitors lack). The surface switch shipped in web + mobile via `uiMode.ts` (byte-identical twins, `uiMode.test.mjs` 7 tests): parity default; header Surface button / Ctrl+Shift+O / `?surface=omni` flips web; Settings → Interface flips mobile (Bridges tab hidden in parity). Pure visibility gating — nothing removed or stubbed.
+- **v1.20.19 — Reality audit (theater detector, IDEAS.md #2).** `scripts/reality-audit.mjs` (zero-dep) scans sources + living docs for: synthetic key material, toy KDFs, hardcoded fake display values, `Math.random` data fabrication, and skeleton-overclaim in living docs. Uses an **acknowledged-theater ledger**: documented theater stays green, undocumented theater fails the build. Wired into both test gates next to the wire-contract kit. First run caught a real overclaim (ROADMAP "System tray completed… probe bridges" naming skeleton bridges un-hedged) — corrected.
+
+**Findings:**
+1. **Build gotcha reconfirmed:** raw `cargo` on this Windows host needs `OPENSSL_DIR=C:\Program Files\OpenSSL-Win64` **plus** `OPENSSL_LIB_DIR=...\lib\VC\x64\MD` + `OPENSSL_INCLUDE_DIR` — plain `OPENSSL_DIR` alone is NOT enough on this OpenSSL-Win64 layout (import libs live under `lib\VC\x64\MD`, LNK1181 `libcrypto.lib` otherwise). The ps1 launcher already does this; raw bash sessions must export it.
+2. **`cargo fmt` is not installed** on this toolchain (`rustup component add rustfmt` needed) — the fmt step of the gate is a no-op from bash; rustfmt-check was skipped, not passed.
+3. **Lint noise pattern:** pi-lens reports untracked `.diff` scratch files and pre-existing inline-style/SafeAreaView patterns in mobile screens as informational advisories; they are not blockers and not introduced by current work. Distinguish advisory from STOP.
+4. **glib advisory (Dependabot #44, medium):** Linux-only glib unsoundness via Tauri's GTK stack (`glib 0.18 ← atk ← gtk ← tray-icon/muda/tao ← tauri`). Not fixable without Tauri upstream moving to glib 0.20 — remains the single accepted advisory.
+
+**Standing state:** bobble main (v1.20.19, this commit). Branches `dependabot-npm-merge-placeholder` and `jules-11301324765694309973-a802fcfe` verified empty vs main (nothing to merge). Blocked inputs unchanged: Matrix/signald/Discord creds (M8 live bridge), staged mainnet wallet-rpc (mainnet payment proof), GitHub Actions billing (CI), muse.ai re-login (the open tab shows the logged-out landing page — `?aymh_complete=1` is NOT a completed login).
+
 ## Session 2026-12-09 (v1.20.17) — [pi coding agent in C:\Users\hyper\workspace\bobble] — Request-correlated RPC envelope + mobile daemon client queue fix
 
 **Shipped: optional `id` correlation on the daemon wire envelope (echoed verbatim on every response frame, errors included), and fixed a FIFO queue-poisoning bug in the mobile `DaemonClient` that made every response after a single timeout resolve the wrong caller.** Full suites green: 163 engine tests (3 new correlated-envelope tests), 24 desktop, 6 mobile (`daemon.test.mjs` new), 4 amount tests; 18/18 live smoke cases on `ws://127.0.0.1:18765` including 4 new id-echo cases; wire-contract conformance kit still green (enum surface unchanged).

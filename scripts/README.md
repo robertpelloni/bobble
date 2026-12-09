@@ -30,4 +30,5 @@ Heavy builds are throttled so the machine stays responsive: Windows runs them at
 
 | Full RPC command coverage (every daemon command + envelope abuse) | — | `node scripts/daemon-commands.mjs [ws://127.0.0.1:18765]` |
 | Wire-contract conformance (enum ↔ MANUAL table ↔ smoke coverage, CI-safe) | `node scripts/wire-contract-conformance.mjs` | `node scripts/wire-contract-conformance.mjs` |
+| Reality audit (theater detector — synthetic crypto / fake data / doc overclaim) | `node scripts/reality-audit.mjs` | `node scripts/reality-audit.mjs` |
 | Cross-implementation consensus fuzz (Rust ↔ node Block.js oracle) | — | `node scripts/consensus-fuzz.mjs 300` |

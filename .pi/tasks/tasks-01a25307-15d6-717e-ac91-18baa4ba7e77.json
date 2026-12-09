@@ -255,12 +255,13 @@
       "id": "22",
       "subject": "Reality-audit CLI (IDEAS #2 theater detector)",
       "description": "scripts/reality-audit.mjs — static honesty auditor flagging Math.random() hash fabrication, per-boot key regeneration, constant-returning endpoints, unbacked balances across the workspace. Negative-tested. Wire into gates.",
-      "status": "pending",
+      "status": "in_progress",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1796813193977,
-      "updatedAt": 1796819381674
+      "updatedAt": 1796832022666,
+      "activeForm": "Building reality-audit theater detector"
     },
     {
       "id": "23",
@@ -289,13 +290,13 @@
       "id": "25",
       "subject": "Implement surface-mode system (parity/omni switch) in web + mobile",
       "description": "Shared uiMode module (element registry + visibility logic) in omnicore-ui/ui/src/uiMode.ts and omnicore-mobile/src/lib/uiMode.ts (parity twins). Default surface=parity (competitor-equal layout, omni-only features hidden); a switch (settings toggle + ?surface=omni URL override + hotkey) reveals everything. Wire into App.tsx sections and mobile tabs. Node parity tests for gating logic.",
-      "status": "in_progress",
+      "status": "completed",
       "activeForm": "Implementing surface-mode parity/omni switch",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1796819381725,
-      "updatedAt": 1796828500090
+      "updatedAt": 1796832022649
     }
   ]
 }

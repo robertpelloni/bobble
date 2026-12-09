@@ -100,7 +100,7 @@ Major, long-term structural milestones and structural plans.
 - [x] Single-page dashboard: former Bridges / Routing Monitor tab pages merged into the main page; layout ordered by value (Conversation center, People left, Bridges/Routing/Activity right rail, Security + Groups/Mesh/Calls + Engine bottom band).
 - [x] Full engine representation: all omnicore-engine modules (23 MultipathRouter cascades, federation, calls/media, mesh/discovery, ratchet/identity/backup/Tor/reputation, outbox/telemetry/daemon/SQLCipher) surfaced with labels, tooltips, and engine-symbol citations.
 - [x] Tauri commands for capabilities, routing profiles, security/Tor/identity export, network status, activity log, channels, and bridge probing; Nostr added as 8th desktop bridge.
-- [x] System tray completed: show/hide, pause/resume workers, probe bridges, quit-servers-only, quit all.
+- [x] System tray completed: show/hide, pause/resume workers, probe bridges (skeletons on mock transports), quit-servers-only, quit all.
 - [x] Routing-profile selection wired into actual MultipathRouter execution (v1.1.1) and daemon subscriptions wired to WebSocketServer events (v1.2.0, live listener v1.3.0) — these two "Next" items were stale at the 2026-12-07 audit and are now closed.
 
 ## Milestone 9: In-Messenger Payments — Monero + bobcoin (Shipped v1.20.5, hardening open)
