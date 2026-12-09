@@ -2,7 +2,7 @@
   "expo": {
     "name": "OmniCore",
     "slug": "omnicore-mobile",
-    "version": "1.20.14",
+    "version": "1.20.15",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",

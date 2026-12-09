@@ -1,0 +1,6 @@
+# Shell scripts must stay LF everywhere — CRLF makes bash read \r as part
+# of every command ($'\r': command not found). Found 2026-12-09: all 7
+# .sh files in this repo were CRLF in the Windows worktree (autocrlf checkout).
+*.sh text eol=lf
+# PowerShell launcher is the Windows twin; keep CRLF there for tooling parity.
+*.ps1 text eol=crlf

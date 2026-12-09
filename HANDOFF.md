@@ -424,3 +424,24 @@ Plus explicit `js_quote` (JSON.stringify-exact escaping incl. `\b`/`\f`/lowercas
 - Python's `json` repr and the failure-printout can disagree with the file's raw text; grep the raw tokens in the vectors file before theorizing about which double is involved.
 
 **Standing state:** bobble main (v1.20.14, this commit), bobcoin `e6ee20bd`, all suites green (161 engine incl. fuzz + 24 desktop + 4 mobile). Blocked inputs unchanged: Matrix creds (M8), staged mainnet wallet-rpc, Actions billing, muse.ai/Edge CDP.
+
+## Session 2026-12-09 (v1.20.15) — [pi coding agent in C:\Users\hyper\workspace\bobble] — Wire-contract conformance kit (IDEAS #3)
+
+**Shipped: `scripts/wire-contract-conformance.mjs`** — the daemon wire contract lives in three places that have historically drifted apart (the v1.20.13 governance pass found MANUAL.md months stale against `server.rs`). The kit parses `DaemonRequest`/`DaemonResponse` straight out of `omnicore-engine/src/server.rs` (string ops — no regex over interpolated names) and fails the build on any disagreement with:
+1. the MANUAL.md contract table — command set both directions, payload field names + optionality per command;
+2. `scripts/daemon-commands.mjs` coverage — every command exercised, no phantom `type` values, and every payload KEY the smoke sends must exist in the enum variant (serde silently ignores unknown keys, so a typo'd smoke key is invisible "passing" coverage);
+3. documented response variants (Ok/Error/EventNotification).
+
+Validation was negative-first: a doctored MANUAL copy (row deleted, field renamed, response variant renamed) yields exactly the 4 expected findings and exit 1; `--write` appended the missing row while correctly refusing to touch the curated field/response drift (existing rows never rewritten — annotations like `asset` (monero\|bobcoin) live outside the machine-readable shape). Wired into both gates' `test`.
+
+**Two real repo bugs found on the way:**
+1. **Gate drift:** `omnicore.sh test` never got the mobile typecheck (v1.20.3) or the mobile amounts tests (v1.20.10) that `omnicore.ps1 test` runs — the "platform twins" had quietly diverged. Both gates now run identical steps (frontend build, mobile typecheck, amounts tests, wire-contract conformance, cargo test).
+2. **CRLF poisoning:** all 7 `.sh` files were CRLF in the worktree (git autocrlf checkout). On Linux/macOS every line would die as `$'\r': command not found` — the launchers were unrunnable on their own target platform. Normalized to LF, pinned with a new `.gitattributes` (`*.sh text eol=lf`, `*.ps1 text eol=crlf`), `bash -n` clean on all 7.
+
+**Non-obvious lessons for successors:**
+- **MSYS path mismatch bites test fixtures:** Git Bash `cp MANUAL.md /tmp/x.md` writes to the MSYS temp, but Node resolves `C:\tmp\x.md`. Use repo-local temp paths for any cross-tool fixture.
+- **`grep -c $'\r'` is not a trustworthy CR detector** in `$( )` quoting (it matched every line = line count). Byte-exact check: `tr -d '\r' < f | cmp -s - f` (equal = LF-only). `git ls-files --eol` agrees and also shows the `attr/` state from `.gitattributes`.
+- **pi-lens findings on files changed mid-check are stale by construction** — e.g. 34× SC1017 `omnicore.sh` reported *after* the LF fix, and a `forEach` finding on `daemon.ts` whose code was already `for...of`. Verify with direct byte/code evidence before "fixing" a phantom.
+- A conformance kit that has never fired is unproven. Always negative-test drift detectors before trusting their green.
+
+**Standing state:** bobble main (v1.20.15, this commit), bobcoin `a1991135` (consensus-critical `Block.js`/`Lattice.js`/`cryptoUtils.js` unchanged since `e6ee20bd` — fuzz vectors remain valid against the live oracle), all suites green. Blocked inputs unchanged: Matrix/signald/Discord creds (M8 live bridge), staged mainnet wallet-rpc (mainnet payment proof), GitHub Actions billing (CI), muse.ai re-login (the open tab shows the logged-out landing page — `?aymh_complete=1` is NOT a completed login).

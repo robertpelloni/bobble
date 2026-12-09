@@ -5,7 +5,7 @@
 | Task | Windows | Linux / macOS |
 |---|---|---|
 | Build frontend + Rust workspace | `.\scripts\omnicore.ps1 build` | `./scripts/omnicore.sh build` |
-| Test (frontend build + `cargo test --workspace`) | `.\scripts\omnicore.ps1 test` | `./scripts/omnicore.sh test` |
+| Test (frontend build + mobile typecheck + amounts tests + wire-contract conformance + `cargo test --workspace`) | `.\scripts\omnicore.ps1 test` | `./scripts/omnicore.sh test` |
 | Dev preview (Vite, port 1420) | `.\scripts\omnicore.ps1 dev` | `./scripts/omnicore.sh dev` |
 | Run desktop app + system tray | `.\scripts\omnicore.ps1 run` | `./scripts/omnicore.sh run` |
 | Package bundles | `.\scripts\omnicore.ps1 bundle all` | `./scripts/omnicore.sh bundle all` |
@@ -25,3 +25,5 @@ cargo test --workspace
 Heavy builds are throttled so the machine stays responsive: Windows runs them at BelowNormal priority (`Invoke-BelowNormal`), the POSIX launcher uses `nice -n 10`. The two launchers are platform twins by design — Windows-only helpers (OpenSSL VC linker setup, BelowNormal) and POSIX equivalents (nice) intentionally differ.
 
 | Full RPC command coverage (every daemon command + envelope abuse) | — | `node scripts/daemon-commands.mjs [ws://127.0.0.1:18765]` |
+| Wire-contract conformance (enum ↔ MANUAL table ↔ smoke coverage, CI-safe) | `node scripts/wire-contract-conformance.mjs` | `node scripts/wire-contract-conformance.mjs` |
+| Cross-implementation consensus fuzz (Rust ↔ node Block.js oracle) | — | `node scripts/consensus-fuzz.mjs 300` |

@@ -14,6 +14,16 @@ case "$cmd" in
     echo "=== OmniCore build successful ===" ;;
   test)
     (cd omnicore-ui/ui && npm run build)
+    # Mobile typecheck (v1.20.3): tsc via node directly — npx from a
+    # node_modules-only cwd fails to resolve its own CLI.
+    (cd omnicore-mobile && node node_modules/typescript/bin/tsc --noEmit)
+    # Mobile money-math unit tests (v1.20.10): node:test + Node type
+    # stripping load amounts.ts directly. The vectors mirror the Rust
+    # parse tests so cross-surface drift is caught.
+    node --test omnicore-mobile/src/lib/amounts.test.mjs
+    # Wire-contract conformance (v1.20.15): server.rs, MANUAL.md and
+    # daemon-commands.mjs must agree or the build fails.
+    node scripts/wire-contract-conformance.mjs
     if command -v nice >/dev/null 2>&1; then nice -n 10 cargo test --workspace; else cargo test --workspace; fi
     echo "=== All OmniCore tests passed ===" ;;
   dev) (cd omnicore-ui/ui && npm run dev) ;;

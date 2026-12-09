@@ -60,6 +60,11 @@ For each repo, think creatively to generate aggressive ideas for pivots, refacto
    hand; the enum in server.rs is the truth. A build-step that derives the command table
    (and the MANUAL's contract table!) from the serde types would make docs/tests
    undeceivable — they regenerate or the build fails.
+   **→ SHIPPED (v1.20.15):** `scripts/wire-contract-conformance.mjs` parses the
+   `DaemonRequest`/`DaemonResponse` enums out of `server.rs` and fails the build on any
+   drift against the MANUAL table (commands, payload field names, optionality) and the
+   smoke's coverage (phantom commands/keys included). Negative-tested; `--write` appends
+   missing rows without clobbering curated annotations. Wired into both gates' `test`.
 4. **Tamper-evident ledger receipts.** Hash-chain the ledger rows (row N commits to row
    N-1's hash) and export portable receipt files. "Verify my payment" becomes a
    self-contained artifact anyone can check offline, no daemon trust required.
