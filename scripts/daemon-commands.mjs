@@ -74,10 +74,12 @@ for (const c of cases) {
   // Well-formed + honest check: responses use the {status, data} envelope
   // (the {type, payload} shape is for REQUESTS — first run of this script
   // got that backwards and false-failed a perfectly honest daemon).
+  // EventNotification is a legal unsolicited push on a subscribed channel,
+  // not a command response — accept it or a late event would false-fail.
   let verdict = 'PASS', detail = '';
   let parsed;
   try { parsed = JSON.parse(r.data); } catch { verdict = 'FAIL'; detail = 'response is not JSON: ' + r.data.slice(0, 120); }
-  if (parsed && parsed.status !== 'Ok' && parsed.status !== 'Error') {
+  if (parsed && !['Ok', 'Error', 'EventNotification'].includes(parsed.status)) {
     verdict = 'FAIL';
     detail = `unexpected envelope status ${JSON.stringify(parsed.status)}`;
   }
