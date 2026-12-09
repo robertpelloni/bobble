@@ -1,8 +1,19 @@
-# OmniCore User Manual (v1.20.17)
+# OmniCore User Manual (v1.20.18)
 
 One page. Everything is on it — there are no other dashboard pages to find.
 
 ## The page, in order of value
+
+> **Surface modes (v1.20.18):** the dashboard opens in **Parity** mode —
+> exactly the feature set competing messengers show (chats, calls, settings,
+> payments), proving feature-for-feature equality. The **Surface** button in
+> the header (or **Ctrl+Shift+O**, or `?surface=omni`) flips to **Omni** mode,
+> which reveals the full power set — the bridge deck, routing profiles,
+> engine map, mesh, daemon console, and payment-ledger detail below. Nothing
+> is ever removed: parity only hides the machinery competitors have no
+> equivalent for. The mobile app has the same switch in Settings → Interface
+> (its Bridges tab appears only in Omni mode). See
+> `docs/ai/design/ui-parity.md` for the competitor-element map behind this.
 
 1. **Conversation (center)** — Pick a person on the left, type, **Send**. The label above the input shows `Send via` (primary network), `Fallback` (automatic backup network), and the active **Routing profile**. A network tag on each message shows what actually carried it, including the profile that delivered it; failed sends are queued in the offline outbox instead of being lost. **Attach** records a file (up to 2 MiB) into the encrypted attachments store with its SHA-256 hash, linked to the conversation and restored on launch; attached files appear as chips above the composer.
 2. **People (left)** — One card per person across all their networks (Signal, Matrix, Discord, Simplex, Tox, iMessage, SMS, Nostr), with a **Trust** badge (Neutral/Vetted/Trusted/Untrusted/Blacklisted + score; successful deliveries build trust). Search by name or network. **+ Person** creates a unified contact — choose the primary network (tried first) and fallback (tried automatically on timeout/failure).
@@ -58,7 +69,7 @@ The native tray icon (created by Tauri) is always available, even with the windo
 3. Try **Probe all** to recover degraded circuits, then **Retry outbox** for queued messages; confirm the header says **Engine active** (not paused).
 4. On Windows builds from source, SQLCipher needs `OPENSSL_DIR` set — the PowerShell launcher does this automatically (see `scripts/README.md`). Note the daemon uses port **18765** (8765 was already occupied on the reference machine).
 
-### Daemon wire contract (v1.20.17 — derived from the serde enums in `server.rs`; drift-checked by `scripts/wire-contract-conformance.mjs`, live-checked by `scripts/daemon-commands.mjs`)
+### Daemon wire contract (v1.20.18 — derived from the serde enums in `server.rs`; drift-checked by `scripts/wire-contract-conformance.mjs`, live-checked by `scripts/daemon-commands.mjs`)
 
 Requests are `{"type":"<Command>"}` or `{"type":"<Command>","payload":{…}}`;
 responses are `{"status":"Ok","data":{"message","details"}}` or

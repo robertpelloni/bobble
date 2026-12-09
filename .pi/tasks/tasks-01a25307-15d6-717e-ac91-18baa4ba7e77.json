@@ -1,5 +1,5 @@
 {
-  "nextId": 24,
+  "nextId": 26,
   "tasks": [
     {
       "id": "1",
@@ -233,23 +233,23 @@
       "id": "20",
       "subject": "Reconcile feature branches (both repos) — verify nothing lost",
       "description": "Branch reconciliation per executive protocol: all bobble + bobcoin feature branches are ahead 0 vs main (fully redundant). Document decision in HANDOFF instead of churning pointless merge commits.",
-      "status": "in_progress",
+      "status": "completed",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1796813193957,
-      "updatedAt": 1796813349376
+      "updatedAt": 1796817517567
     },
     {
       "id": "21",
       "subject": "Request-correlated RPC envelope (optional id) — engine + mobile",
       "description": "Add optional envelope-level `id` echoed in responses: server.rs handle_raw_request extracts and echoes id; mobile daemon.ts matches responses by id with FIFO fallback for old servers. Rust unit tests, smoke case in daemon-commands.mjs, MANUAL.md envelope docs, wire-contract conformance still green.",
-      "status": "in_progress",
+      "status": "completed",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1796813193967,
-      "updatedAt": 1796814039309
+      "updatedAt": 1796817357163
     },
     {
       "id": "22",
@@ -260,18 +260,42 @@
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1796813193977,
-      "updatedAt": 1796813193977
+      "updatedAt": 1796819381674
     },
     {
       "id": "23",
       "subject": "Version bump v1.20.17 + docs + push",
       "description": "CHANGELOG, HANDOFF session entry, MANUAL, VERSION.md + all version sites; full gate green; commit and push.",
-      "status": "pending",
+      "status": "completed",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1796813193986,
-      "updatedAt": 1796813193986
+      "updatedAt": 1796817357178
+    },
+    {
+      "id": "24",
+      "subject": "UI parity program: competitor-element catalog + design doc",
+      "description": "Research competitor messaging UIs (WhatsApp, Telegram, Signal, Discord, Messenger, Slack, iMessage): element-by-element meaning/purpose/appearance/function. Write docs/ai/design/ui-parity.md mapping each competitor element to its OmniCore equivalent, defining Parity mode (default, competitor-equal) vs Omni mode (all unique/advanced features, hidden by default behind a switch), brand/theming tokens for white-labeling, and the layout-variant program.",
+      "status": "completed",
+      "activeForm": "Cataloging competitor UI elements and writing parity design doc",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796819381699,
+      "updatedAt": 1796828500072
+    },
+    {
+      "id": "25",
+      "subject": "Implement surface-mode system (parity/omni switch) in web + mobile",
+      "description": "Shared uiMode module (element registry + visibility logic) in omnicore-ui/ui/src/uiMode.ts and omnicore-mobile/src/lib/uiMode.ts (parity twins). Default surface=parity (competitor-equal layout, omni-only features hidden); a switch (settings toggle + ?surface=omni URL override + hotkey) reveals everything. Wire into App.tsx sections and mobile tabs. Node parity tests for gating logic.",
+      "status": "in_progress",
+      "activeForm": "Implementing surface-mode parity/omni switch",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796819381725,
+      "updatedAt": 1796828500090
     }
   ]
 }

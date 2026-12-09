@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { daemon } from '../services/daemon';
+import { type SurfaceMode } from '../lib/uiMode';
 import {
   View,
   Text,
@@ -11,7 +12,14 @@ import {
   ScrollView,
 } from 'react-native';
 
-export const SettingsScreen: React.FC = () => {
+// Surface switch (docs/ai/design/ui-parity.md): parity (default) shows the
+// competitor-equal tab set; omni reveals the OmniCore-only machinery (the
+// Bridges deck and friends). The mode lives in App.tsx so the tab bar reflows
+// live when this toggles.
+export const SettingsScreen: React.FC<{
+  surface: SurfaceMode;
+  onToggleSurface: () => void;
+}> = ({ surface, onToggleSurface }) => {
   const [daemonEndpoint, setDaemonEndpointState] = useState(daemon.getEndpoint());
   const setDaemonEndpoint = (url: string) => {
     setDaemonEndpointState(url);
@@ -21,7 +29,9 @@ export const SettingsScreen: React.FC = () => {
   const [onionAddress, setOnionAddress] = useState(
     'omnicore3x7abc1234567890abcdefghijklmnopqrstuvwxyz234567.onion'
   );
-  const [identityFingerprint, setIdentityFingerprint] = useState(
+  // Read-only display value (the real fingerprint comes from the engine's key
+  // store); no setter needed — the field is intentionally not editable.
+  const [identityFingerprint] = useState(
     'E8B2:3F1A:99C0:D44E:71B8:502C:129A:FE88'
   );
   const [backupSync, setBackupSync] = useState(true);
@@ -34,6 +44,24 @@ export const SettingsScreen: React.FC = () => {
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollContent}>
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Interface</Text>
+          <View style={styles.row}>
+            <View style={styles.rowText}>
+              <Text style={styles.rowLabel}>Power features (Omni surface)</Text>
+              <Text style={styles.rowDesc}>
+                {surface === 'omni'
+                  ? 'Showing everything, including bridge telemetry and engine machinery.'
+                  : 'Parity mode: the same features competing messengers show, in the same places. Flip to reveal the bridge deck, routing profiles, and more.'}
+              </Text>
+            </View>
+            <Switch
+              value={surface === 'omni'}
+              onValueChange={onToggleSurface}
+              trackColor={{ false: '#334155', true: '#7c3aed' }}
+            />
+          </View>
+        </View>
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Daemon Connection</Text>
           <Text style={styles.label}>OmniCore Rust Daemon Endpoint</Text>

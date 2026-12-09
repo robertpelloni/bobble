@@ -3,6 +3,10 @@ import { invoke } from '@tauri-apps/api/core';
 // Single source of truth for the preview version badge: ui/package.json,
 // which the release bump scripts keep in sync with VERSION.md.
 import uiPackage from '../package.json';
+// Surface-mode registry (parity vs omni) — docs/ai/design/ui-parity.md.
+// Parity (default) is competitor-equal; omni reveals the power features.
+// The twins live in omnicore-mobile/src/lib/uiMode.ts (byte-identical).
+import { isElementVisible, nextSurface, surfaceFromLocation, SURFACE_STORAGE_KEY, type SurfaceMode } from './uiMode';
 
 /* OmniCore consolidated dashboard — ONE page, no tabs/subpages.
    Layout (highest value first, left to right, top to bottom):
@@ -167,6 +171,37 @@ export default function App() {
   const [prekeyRemaining, setPrekeyRemaining] = useState<number | null>(null);
   const [showTrayMenu, setShowTrayMenu] = useState(false);
   const [notice, setNotice] = useState('');
+  // ---- Surface mode (docs/ai/design/ui-parity.md) ----
+  // Parity (default) = the exact element set every reference messenger shows,
+  // in the layout they show it. Omni = everything, including machinery no
+  // competitor exposes (bridge deck, routing profiles, engine map, mesh,
+  // daemon console). Hidden features stay fully built and wired — the switch
+  // changes visibility only, never capability. Resolution: explicit ?surface=
+  // URL override (deep links/QA) > saved preference > 'parity'.
+  const [surface, setSurface] = useState<SurfaceMode>(() => {
+    if (typeof window === 'undefined') return 'parity';
+    const params = window.location.search;
+    if (/[?&]surface=(parity|omni)\b/.test(params)) return surfaceFromLocation(params);
+    try {
+      const saved = window.localStorage.getItem(SURFACE_STORAGE_KEY);
+      if (saved === 'omni' || saved === 'parity') return saved;
+    } catch { /* private mode / storage disabled — session-only preference */ }
+    return 'parity';
+  });
+  const showOmni = surface === 'omni';
+  // Per-element gate from the registry (unknown ids stay visible — a typo must
+  // never hide a feature). Prefer this over showOmni when a block maps to one id.
+  const visible = (id: string) => isElementVisible(id, surface);
+
+  // Persist the switch and expose Ctrl+Shift+O as the power-user/QA flip.
+  useEffect(() => {
+    try { window.localStorage.setItem(SURFACE_STORAGE_KEY, surface); } catch { /* session-only */ }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.shiftKey && (e.key === 'o' || e.key === 'O')) { e.preventDefault(); setSurface((s) => nextSurface(s)); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [surface]);
   // Payments (Monero + bobcoin): wallet status is always the real backend
   // answer — errors are shown verbatim instead of made-up balances.
   const [wallets, setWallets] = useState<WalletStatusInfo[]>([]);
@@ -410,7 +445,8 @@ export default function App() {
           </div>
         </div>
         <div className="flex items-center gap-2 relative">
-          <span className="hidden lg:flex items-center gap-1 text-[11px] text-slate-400">{connectedCount}/{bridges.length} bridges up <Tip text="Connected protocol bridges out of all configured bridges (Signal, Matrix, Discord, Simplex, Tox, iMessage, SMS, Nostr). Toggle them in the Bridges panel on the right." /></span>
+          {visible('bridge-deck') && <span className="hidden lg:flex items-center gap-1 text-[11px] text-slate-400">{connectedCount}/{bridges.length} bridges up <Tip text="Connected protocol bridges out of all configured bridges (Signal, Matrix, Discord, Simplex, Tox, iMessage, SMS, Nostr). Toggle them in the Bridges panel on the right." /></span>}
+          <button onClick={() => setSurface(nextSurface(surface))} className={`text-xs px-2.5 py-1.5 rounded font-medium border ${showOmni ? 'bg-violet-950/50 text-violet-300 border-violet-800/60' : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300'}`} title="Layout surface. Parity shows exactly what competing messengers show (chats, calls, settings, payments) in the layout they show it — proving we match them feature for feature. Omni reveals the full power set (bridge deck, routing profiles, engine map, mesh, daemon console), which stays built and shipped either way. Shortcut: Ctrl+Shift+O.">{showOmni ? 'Surface: Omni (all features)' : 'Surface: Parity (competitor-equal)'}</button>
           <button onClick={handleToggleServer} className={`text-xs px-2.5 py-1.5 rounded font-medium border ${metrics.server_running ? 'bg-emerald-950/50 text-emerald-300 border-emerald-800/60' : 'bg-rose-950/50 text-rose-300 border-rose-800/60'}`} title="Pause or resume the background routing workers. Pausing stops dispatch but keeps the window and history available.">
             {metrics.server_running ? 'Engine active — Pause' : 'Engine paused — Resume'}
           </button>
@@ -481,7 +517,7 @@ export default function App() {
           <div className="flex-1 overflow-y-auto p-5 space-y-4">
             {messages.filter((m) => m.recipient === selectedContact.name || m.sender === selectedContact.name).map((msg) => (
               <div key={msg.id} className={`flex flex-col space-y-1 ${msg.is_outgoing ? 'items-end' : 'items-start'}`}>
-                <div className="flex items-center gap-2 px-1"><span className="text-[11px] font-bold text-slate-400">{msg.sender}</span><span className="text-[10px] text-slate-500">{msg.timestamp}</span><span className="text-[9px] px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-sky-300" title="Network(s) that carried this message. A fallback note means the primary failed or timed out and OmniCore re-routed automatically.">{msg.protocol}</span></div>
+                <div className="flex items-center gap-2 px-1"><span className="text-[11px] font-bold text-slate-400">{msg.sender}</span><span className="text-[10px] text-slate-500">{msg.timestamp}</span>{visible('transport-telemetry') && <span className="text-[9px] px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-sky-300" title="Network(s) that carried this message. A fallback note means the primary failed or timed out and OmniCore re-routed automatically.">{msg.protocol}</span>}</div>
                 <div className={`p-3.5 rounded-lg max-w-xl text-sm leading-relaxed ${msg.is_outgoing ? 'bg-sky-700 text-white' : 'bg-slate-800 border border-slate-700 text-slate-100'}`}>{msg.content}</div>
                 {msg.is_outgoing && <span className="text-[9px] text-slate-500 pr-1">Status: {msg.status}</span>}
               </div>
@@ -496,18 +532,18 @@ export default function App() {
                   <span className="text-slate-400">{p.status.replace('failed|', 'failed: ')}</span>
                 </div>
                 <div className="mt-1 text-slate-200">Amount: <strong>{p.asset === 'monero' ? (p.amount_base / 1e12).toFixed(12).replace(/0+$/, '').replace(/\.$/, '') : (p.amount_base / 1e6).toFixed(6).replace(/0+$/, '').replace(/\.$/, '')} {p.asset === 'monero' ? 'XMR' : 'BOB'}</strong>{p.memo ? ` · “${p.memo}”` : ''}</div>
-                {p.txid && <div className="mt-1 font-mono text-[10px] text-slate-400 break-all">txid: {p.txid}</div>}
+                {p.txid && visible('payment-ledger-detail') && <div className="mt-1 font-mono text-[10px] text-slate-400 break-all">txid: {p.txid}</div>}
               </div>
             ))}
           </div>
 
           <div className="p-4 border-t border-slate-800 bg-slate-900/60 shrink-0">
-            <div className="flex flex-wrap items-center gap-2 text-xs mb-2">
+            {showOmni && (<><div className="flex flex-wrap items-center gap-2 text-xs mb-2">
               <label className="flex items-center gap-1.5"><span className="text-slate-400 font-semibold text-[10px] uppercase tracking-wide">Send via</span><select value={primaryProtocol} onChange={(e) => setPrimaryProtocol(e.target.value)} className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-emerald-300" title="Primary network for the next message.">{PROTOCOLS.map((p) => <option key={p} value={p}>{p}</option>)}</select></label>
               <span className="text-slate-600">→</span>
               <label className="flex items-center gap-1.5"><span className="text-slate-400 font-semibold text-[10px] uppercase tracking-wide">Fallback</span><select value={fallbackProtocol} onChange={(e) => setFallbackProtocol(e.target.value)} className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-sky-300" title="Automatic fallback if the primary network times out or rejects delivery.">{PROTOCOLS.map((p) => <option key={p} value={p}>{p}</option>)}</select></label>
               <label className="flex items-center gap-1.5 ml-auto"><span className="text-slate-400 font-semibold text-[10px] uppercase tracking-wide">Routing profile</span><select value={activeProfile} onChange={(e) => handleProfileChange(e.target.value)} className="bg-slate-800 border border-slate-700 rounded px-2 py-1" title="How aggressively OmniCore retries, races, and cascades across networks. Full profile list and explanations are in the Routing panel (right rail).">{profiles.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select> <Tip text="Profiles map to MultipathRouter strategies in omnicore-engine/src/router.rs. Optimal cascade is the safe default; hedged racing trades bandwidth for speed; confirmed receipt waits for signed acknowledgements." /></label>
-            </div>
+            </div></>)}
             {attachments.filter((a) => a.recipient === selectedContact.name).length > 0 && <div className="flex flex-wrap gap-1.5 mb-2">{attachments.filter((a) => a.recipient === selectedContact.name).slice(0, 6).map((a) => <span key={`${a.id}-${a.file_name}`} className="text-[10px] px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300" title={`SHA-256 ${a.sha256_hash} · ${a.mime_type}`}>{a.file_name} · {a.file_size_bytes}B</span>)}</div>}
             <form onSubmit={handleSendMessage} className="flex items-center gap-2">
               <input type="text" placeholder={`Message ${selectedContact.name} via ${primaryProtocol}…`} aria-label={`Message ${selectedContact.name}`} value={inputText} onChange={(e) => setInputText(e.target.value)} className="flex-1 bg-slate-950 border border-slate-700 rounded-lg p-3 text-sm placeholder-slate-500 focus:outline-none focus:border-sky-600" />
@@ -529,7 +565,7 @@ export default function App() {
           </div>
         </main>
 
-        <aside className="w-[380px] bg-slate-900/80 border-l border-slate-800 overflow-y-auto shrink-0">
+        {showOmni && (<aside className="w-[380px] bg-slate-900/80 border-l border-slate-800 overflow-y-auto shrink-0">
           <Section title={`Bridges (${connectedCount}/${bridges.length} connected)`} tip="A bridge connects OmniCore to one network (daemon socket, homeserver, gateway, modem, or relay pool). Priority is the fallback order: lower tries first. Latency is the last measured round-trip." action={<span className="flex gap-1"><button onClick={() => { if (isTauri) invoke('diagnose_bridges').then((d) => { setDiagnoses(d as BridgeDiagnosis[]); invoke('get_activity_log').then((a) => setActivity(a as ActivityEvent[])).catch(console.error); }).catch((e) => setNotice(`Diagnosis failed: ${e}`)); else setNotice('Diagnosis (preview): launch the desktop app for live bridge metrics.'); }} className="text-[11px] px-2 py-1 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded" title="Diagnose every bridge from accumulated routing metrics (BridgeHealthMonitor): latency spikes, failure tripping, circuit locks, and never-attempted starvation.">Diagnose</button><button onClick={handleProbe} className="text-[11px] px-2 py-1 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded" title="Send heartbeat probes to open/half-open circuits and log the result in Activity.">Probe all</button></span>}>
             <div className="flex flex-col gap-2">
               {bridges.map((b) => (
@@ -561,11 +597,11 @@ export default function App() {
               {activity.length === 0 && <p className="text-slate-500 py-2 font-sans text-xs">No events yet. Send a message or probe bridges.</p>}
             </div>
           </Section>
-        </aside>
+        </aside>)}
       </div>
 
-      {/* Bottom band: Security | Groups, mesh & calls | Engine capabilities — all formerly separate pages, now one scroll away. */}
-      <div className="h-[300px] shrink-0 border-t border-slate-800 bg-slate-900/60 grid grid-cols-1 lg:grid-cols-3 overflow-hidden">
+      {/* Bottom band: Security | Groups, mesh & calls | Engine capabilities — all formerly separate pages, now one scroll away. In parity mode the Engine column (pure OmniCore machinery) drops out and the band reflows to two columns. */}
+      <div className="h-[300px] shrink-0 border-t border-slate-800 bg-slate-900/60 grid grid-cols-1 lg:grid-cols-3 overflow-hidden" data-columns={showOmni ? 3 : 2}>
         <div className="overflow-y-auto border-r border-slate-800">
           <Section title="Security & privacy" tip="Your cryptographic identity, forward-secret sessions, encrypted backup, and optional Tor routing. Fingerprints let contacts verify they are really talking to you.">
             {/* Payments & wallets: live backend status with honest errors —
@@ -580,14 +616,14 @@ export default function App() {
                 </div>
               ))}
               {payments.length > 0 && <div className="mt-2 text-[10px] text-slate-400">{payments.length} ledger entr{payments.length === 1 ? 'y' : 'ies'} · latest: {payments[0].asset.toUpperCase()} {payments[0].status.replace('failed|', 'failed: ')}</div>}
-              <button type="button" onClick={() => {
+              {visible('payment-ledger-detail') && <button type="button" onClick={() => {
                 if (!isTauri) { setNotice('Confirmation check (preview): launch the desktop app to poll real wallet backends.'); return; }
                 invoke('check_payment_confirmations').then((r) => {
                   const notes = r as string[];
                   setNotice(notes.length ? `Confirmation check: ${notes.join(' · ')}` : 'Confirmation check: no sent payments awaiting confirmation.');
                   refreshPayments();
                 }).catch((e) => setNotice(`Confirmation check failed: ${e}`));
-              }} className="mt-2 w-full px-2 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded text-[11px] font-semibold" title="Poll the wallet backends for every sent-but-unconfirmed payment (XMR via get_transfers, bobcoin via the lattice /blocks chain) and advance ledger rows to Confirmed when their txid is observed on-chain. Pending rows stay Sent with the confirmation depth reported; txids the backend cannot see are reported as not found — never guessed.">Check confirmations</button>
+              }} className="mt-2 w-full px-2 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded text-[11px] font-semibold" title="Poll the wallet backends for every sent-but-unconfirmed payment (XMR via get_transfers, bobcoin via the lattice /blocks chain) and advance ledger rows to Confirmed when their txid is observed on-chain. Pending rows stay Sent with the confirmation depth reported; txids the backend cannot see are reported as not found — never guessed.">Check confirmations</button>}
             </div>
             <dl className="text-xs space-y-2">
               <div><dt className="text-slate-500 text-[10px] uppercase tracking-wide">Identity <Tip text="A signed identity card (IdentityCard) binds your unified ID to your per-network accounts. Export it or share the QR payload so contacts can verify you." /></dt><dd className="font-semibold">{security.identity_name} <span className="text-slate-500 font-mono">({security.unified_id})</span> · <Pill ok={security.identity_verified}>{security.identity_verified ? 'Signature verified' : 'Unverified'}</Pill></dd><dd className="font-mono text-[11px] text-slate-400 break-all">{security.fingerprint}</dd></div>
@@ -596,7 +632,7 @@ export default function App() {
               <div><dt className="text-slate-500 text-[10px] uppercase tracking-wide">Encrypted backup</dt><dd className="text-slate-300 leading-snug">{security.backup_description}</dd></div>
               <div className="flex items-center justify-between gap-2 pt-1"><span>Tor routing <span className="text-slate-500">({security.tor_proxy_url})</span> <Tip text="Routes bridge traffic through Tor SOCKS5 to reduce ISP/carrier correlation. Status comes from TorManager; enabling here asks the engine to establish a 3-hop circuit." /></span><button onClick={handleToggleTor} className={`px-2 py-1 rounded font-semibold border ${security.tor_enabled ? 'bg-emerald-950/60 text-emerald-300 border-emerald-800' : 'bg-slate-800 text-slate-300 border-slate-700'}`}>{security.tor_enabled ? 'On' : 'Off'}</button></div>
               <div className="text-[11px] text-slate-500">Tor status: {security.tor_status}</div>
-              <button onClick={handleExportIdentity} className="w-full mt-1 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded font-semibold" title="Download/copy your signed identity card JSON for pairing another device or sharing with a contact.">Export identity card (JSON)</button>
+              {showOmni && (<> <button onClick={handleExportIdentity} className="w-full mt-1 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded font-semibold" title="Download/copy your signed identity card JSON for pairing another device or sharing with a contact.">Export identity card (JSON)</button>
               <div className="flex gap-1.5 mt-1.5">
                 <button onClick={() => { if (isTauri) invoke('create_backup').then((s) => { const b = s as { manifest_id: string; total_chunks: number; total_plaintext_size: number; cipher_algorithm: string }; setNotice(`Backup ${b.manifest_id}: ${b.total_chunks} chunk(s), ${b.total_plaintext_size} bytes, ${b.cipher_algorithm}`); invoke('get_activity_log').then((a) => setActivity(a as ActivityEvent[])).catch(console.error); }).catch((e) => setNotice(`Backup failed: ${e}`)); else setNotice('Backup (preview): launch the desktop app to create a real encrypted backup.'); }} className="flex-1 px-2 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded font-semibold" title="Create an encrypted chunked backup of contacts, messages, and settings (ZeroKnowledgeBackup, ChaCha20-Poly1305 AEAD with per-chunk nonces and SHA-256 checksums). Backed up with your OMNICORE_DB_KEY (or the default dev key — set a real one).">Create backup</button>
                 <button onClick={() => { if (isTauri) invoke('verify_backup').then((r) => setNotice(r as string)).catch((e) => setNotice(`Verify failed: ${e}`)); else setNotice('Verify (preview): no backup exists in preview mode.'); }} className="flex-1 px-2 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded font-semibold" title="Restore the last backup in memory and verify chunk checksums and snapshot integrity without overwriting current data.">Verify backup</button>
@@ -611,7 +647,7 @@ export default function App() {
                 <button type="button" onClick={() => { if (isTauri) invoke('generate_prekey_bundle', { count: 10 }).then((r) => { const b = r as { one_time_prekeys_remaining: number }; setPrekeyRemaining(b.one_time_prekeys_remaining); setNotice(`Pre-key bundle generated: ${b.one_time_prekeys_remaining} one-time prekeys published for offline handshakes.`); }).catch((e) => setNotice(`Pre-key generation failed: ${e}`)); else { setPrekeyRemaining(10); setNotice('Pre-key bundle (preview): 10 one-time prekeys.'); } }} className="flex-1 px-2 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded font-semibold" title="Generate a fresh ephemeral pre-key bundle (PreKeyBundle) so contacts can start forward-secret Double Ratchet sessions while you are offline.">Generate pre-keys (10)</button>
                 <button type="button" onClick={() => { if (isTauri) invoke('consume_prekey').then((k) => { setPrekeyRemaining((p) => (p === null ? null : Math.max(0, p - 1))); setNotice(`Consumed one-time prekey ${k as string}. It will never be reused.`); }).catch((e) => setNotice(`Consume failed: ${e}`)); else setNotice('Consume (preview): generate a bundle in the desktop app first.'); }} className="flex-1 px-2 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded font-semibold" title="Consume exactly one one-time prekey, as a peer handshake would. Exhausted bundles error instead of reusing key material.">Consume one</button>
               </div>
-              <p className="text-[11px] text-slate-500 mt-1">One-time prekeys remaining: {prekeyRemaining === null ? 'no bundle generated yet' : prekeyRemaining}</p>
+              <p className="text-[11px] text-slate-500 mt-1">One-time prekeys remaining: {prekeyRemaining === null ? 'no bundle generated yet' : prekeyRemaining}</p> </>)}
             </dl>
           </Section>
         </div>
@@ -630,7 +666,7 @@ export default function App() {
                 <input value={groupPostText} onChange={(e) => setGroupPostText(e.target.value)} placeholder="Post to group…" aria-label="Group message" className="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded px-2 py-1" />
                 <button type="submit" className="px-2 py-1 bg-sky-700 hover:bg-sky-600 rounded font-semibold" title="Record this post in the channel's causal event history and broadcast it to other members.">Post</button>
               </form>
-              <p className="text-[11px] text-slate-400 leading-snug"><strong className="text-slate-300">Federation:</strong> {network.federation_description} ({network.federation_channels} group{network.federation_channels === 1 ? '' : 's'} here)</p>
+              {showOmni && (<> <p className="text-[11px] text-slate-400 leading-snug"><strong className="text-slate-300">Federation:</strong> {network.federation_description} ({network.federation_channels} group{network.federation_channels === 1 ? '' : 's'} here)</p>
               <p className="text-[11px] text-slate-400 leading-snug"><strong className="text-slate-300">Mesh:</strong> {network.mesh_description} Peers connected: {mesh.connected_peers} · queued forwards {mesh.queued_forwards} · seen packets {mesh.seen_packets}. <strong className="text-slate-300">Discovery:</strong> {network.discovery_description}</p>
               <div className="flex gap-1.5 text-[11px]">
                 <input value={meshPeerId} onChange={(e) => setMeshPeerId(e.target.value)} placeholder="Mesh peer ID (e.g. node_alpha)" aria-label="Mesh peer ID" className="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded px-2 py-1" />
@@ -641,18 +677,18 @@ export default function App() {
                 <button type="button" onClick={() => { if (isTauri) invoke('discover_lan_peers').then((r) => { const peers = r as DiscoveredPeerInfo[]; setDiscoveredPeers(peers); setNotice(peers.length ? `LAN discovery heard ${peers.length} peer(s): ${peers.map((p) => p.unified_id).join(', ')}` : 'LAN discovery complete: no peers heard on this network yet.'); invoke('get_activity_log').then((a) => setActivity(a as ActivityEvent[])).catch(console.error); invoke('get_network_status').then((n) => setNetwork(n as NetworkStatus)).catch(console.error); }).catch((e) => setNotice(`Discovery failed: ${e}`)); else setNotice('Discovery (preview): launch the desktop app to scan the LAN.'); }} className="px-2 py-1 bg-slate-800 border border-slate-700 rounded font-semibold" title="Broadcast an OmniCore beacon on UDP 47654 and listen for peer beacons (PeerDiscovery). Beacons are unauthenticated LAN announcements; identity pairing still requires a signed identity card.">Discover LAN peers</button>
                 <span className="text-slate-500">{discoveredPeers.length} heard <Tip text="Peers heard via UDP beacons on this local network. Hearing a beacon only proves a device announced itself; verify people through Security & privacy identity cards before trusting them." /></span>
               </div>
-              {discoveredPeers.map((p) => <p key={p.unified_id} className="text-[11px] text-slate-400 leading-snug"><strong className="text-slate-300">{p.unified_id}</strong> · {p.address} · {p.supported_protocols.join(', ')}</p>)}
+              {discoveredPeers.map((p) => <p key={p.unified_id} className="text-[11px] text-slate-400 leading-snug"><strong className="text-slate-300">{p.unified_id}</strong> · {p.address} · {p.supported_protocols.join(', ')}</p>)}</>)}
               <p className="text-[11px] text-slate-400 leading-snug"><strong className="text-slate-300">Calls:</strong> {network.call_description} Active calls: {network.active_calls}.</p>
               <div className="flex gap-1.5 text-[11px]">
                 <button type="button" onClick={handleStartCall} className="px-2 py-1 bg-sky-700 hover:bg-sky-600 rounded font-semibold" title={`Start an audio/video call to the selected person (${selectedContact.name}), bridging ${primaryProtocol} to ${fallbackProtocol} through the cross-protocol call gateway with SDP offer/answer negotiation.`}>Call {selectedContact.name.split(' ')[0]} ({primaryProtocol} → {fallbackProtocol})</button>
               </div>
               {calls.map((c) => <div key={c.route_id} className="flex items-center justify-between gap-2 bg-slate-950/60 border border-slate-800 rounded px-2 py-1.5 text-[11px]"><span>{c.contact_name} · {c.source_protocol} → {c.target_protocol} · {c.state}</span>{c.state === 'Connected' && <button type="button" onClick={() => handleEndCall(c.route_id)} className="px-2 py-0.5 bg-rose-950/60 text-rose-300 border border-rose-800 rounded font-semibold" title="Terminate this gateway call route.">End call</button>}</div>)}
-              <p className="text-[11px] text-slate-400 leading-snug"><strong className="text-slate-300">Anti-spam:</strong> {network.reputation_description}</p>
+              {visible('reputation') && <p className="text-[11px] text-slate-400 leading-snug"><strong className="text-slate-300">Anti-spam:</strong> {network.reputation_description}</p>}
             </div>
           </Section>
         </div>
 
-        <div className="overflow-y-auto">
+        {showOmni && <div className="overflow-y-auto">
           <Section title="Engine & system" tip="Complete map of what the Rust engine implements, grouped by area. If a feature exists in omnicore-engine, it is listed here with the exact type/function name. Use the filter to audit one area.">
             <div className="flex gap-1 flex-wrap mb-2">{capAreas.map((a) => <button key={a} onClick={() => setCapFilter(a)} className={`text-[10px] px-2 py-0.5 rounded border ${capFilter === a ? 'bg-sky-800 text-white border-sky-700' : 'bg-slate-800 text-slate-400 border-slate-700'}`}>{a}</button>)}</div>
             <p className="text-[11px] text-slate-400 leading-snug mb-1"><strong className="text-slate-300">Device:</strong> {network.telemetry_summary}. Appliance action: <Pill ok={network.appliance_action === 'Normal'}>{network.appliance_action}</Pill> <Tip text="Appliance policy (ApplianceConfig) can trigger LTE failover on power loss and safe shutdown on heat/low battery. Telemetry here is from TelemetryCollector." /></p>
@@ -668,7 +704,7 @@ export default function App() {
               {shownCaps.map((c) => <div key={c.name} className="bg-slate-950/60 border border-slate-800 rounded p-2"><div className="flex justify-between gap-2"><span className="text-xs font-semibold">{c.name}</span><span className="text-[9px] text-slate-500 uppercase tracking-wide shrink-0">{c.area}</span></div><p className="text-[11px] text-slate-400 leading-snug">{c.description}</p><p className="text-[10px] font-mono text-slate-600 break-all">{c.engine_symbol} · {c.status}</p></div>)}
             </div>
           </Section>
-        </div>
+        </div>}
       </div>
 
       <footer className="h-7 bg-slate-900 border-t border-slate-800 px-4 flex items-center justify-between text-[11px] text-slate-500 shrink-0">
