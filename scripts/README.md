@@ -22,4 +22,4 @@ $env:OPENSSL_DIR = 'C:\Program Files\OpenSSL-Win64'
 cargo test --workspace
 ```
 
-Heavy builds run at BelowNormal process priority so the machine stays responsive.
+Heavy builds are throttled so the machine stays responsive: Windows runs them at BelowNormal priority (`Invoke-BelowNormal`), the POSIX launcher uses `nice -n 10`. The two launchers are platform twins by design — Windows-only helpers (OpenSSL VC linker setup, BelowNormal) and POSIX equivalents (nice) intentionally differ.
