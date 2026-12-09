@@ -2,6 +2,23 @@
 
 Summarize everything learned during the session that was not obvious at the start. Document the entire session history, findings, structural shifts, and system memories.
 
+## Session 2026-12-09 (v1.20.20) — [pi coding agent in C:\Users\hyper\workspace\bobble] — Real Ed25519 identity cards + daemon GetIdentity RPC
+
+**Shipped: replaced the identity card's unkeyed toy-hash "signature" (anyone who saw a card could forge one — the UI claimed "the signature is verified") with real Ed25519 (RFC 8032, ed25519-dalek).** The fingerprint IS the real public key now. New `IdentityKeypair` (from_seed / generate via getrandom, fail-closed) + `sign_message`/`sign_challenge`; `verify_signature`/`verify_peer_handshake` verify against the embedded key (hex-parse errors fail closed). New test proves the old forgery attack dies: a signature made with a different seed never verifies against the claimed key.
+
+**The desktop fingerprint is now stable across restarts:** the identity seed is generated from the OS CSPRNG and persisted in the SQLCipher key_store as `("identity", "local_user", "ed25519_seed")` (see `local_identity_keypair` in main.rs), cached in `AppState::identity_key`. Verified live: `GetIdentity` over `ws://127.0.0.1:18765` returns `fingerprint: 60b3-3b09-…-96ea`, `algorithm: ed25519`, `verified: true`.
+
+**Daemon `GetIdentity` RPC** (10th request variant; MANUAL row + daemon-commands case added, wire-contract conformance green at 10/3/10/18). Errors honestly (`503 no identity attached`) when `set_identity` was never called — never a demo card. Mobile SettingsScreen now fetches it on mount: real fingerprint + verification note, or "Daemon unreachable" — the hardcoded demo fingerprint and fake .onion are gone. reality-audit ledger entry `mobile-placeholder-fingerprint` RETIRED (theater removed, not re-allowed).
+
+**Findings:**
+1. **`local_identity_card()` signature change cascaded** into tests (QR round-trip test + import tests used the old `(&str)` public-key API) — the compile errors surfaced only under `cargo test` for omnicore-ui, not `cargo clippy` on the lib alone. Always run the workspace test build after changing a public constructor.
+2. **Live-smoke rig for the daemon:** `cargo run -p omnicore-ui` needs the Vite dev server on :1420 (`npm run dev` in omnicore-ui/ui) or the webview loads blank and `init_engine` never binds 18765. Two `cargo run` invocations fight over the build-dir file lock ("Blocking waiting for file lock") — kill the loser, don't stack runs.
+3. **`ed25519-dalek = "2"` + `getrandom = "0.2"`** are the engine's only crypto deps needed for this; getrandom fails closed rather than degrading to time-based entropy for key material.
+
+**Verification:** engine 164/164 (5 identity tests incl. forgery-resistance), UI 24/24, mobile 17/17 + tsc clean, wire-contract conformance green (10 requests), reality-audit green (2 documented ledger entries: ratchet synthetic prekeys + toy KDF remain — the ratchet is still the known stand-in), live daemon smoke FULL COVERAGE GREEN with `GetIdentity` PASS.
+
+**Standing state:** bobble main (v1.20.20, this commit). Remaining known theater (ledgered): ratchet.rs synthetic pre-keys + toy KDF (retire with real X3DH/HKDF at the crypto milestone). Blocked inputs unchanged: Matrix/signald/Discord creds (M8 live bridge), staged mainnet wallet-rpc, GitHub Actions billing (CI), muse.ai re-login.
+
 ## Session 2026-12-09 (v1.20.18 + v1.20.19) — [pi coding agent in C:\Users\hyper\workspace\bobble] — UI parity program + reality-audit theater detector
 
 **Shipped in two releases:**

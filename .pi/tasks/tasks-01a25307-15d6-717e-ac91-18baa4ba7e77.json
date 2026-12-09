@@ -1,5 +1,5 @@
 {
-  "nextId": 26,
+  "nextId": 27,
   "tasks": [
     {
       "id": "1",
@@ -255,12 +255,12 @@
       "id": "22",
       "subject": "Reality-audit CLI (IDEAS #2 theater detector)",
       "description": "scripts/reality-audit.mjs — static honesty auditor flagging Math.random() hash fabrication, per-boot key regeneration, constant-returning endpoints, unbacked balances across the workspace. Negative-tested. Wire into gates.",
-      "status": "in_progress",
+      "status": "completed",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1796813193977,
-      "updatedAt": 1796832022666,
+      "updatedAt": 1796832683676,
       "activeForm": "Building reality-audit theater detector"
     },
     {
@@ -297,6 +297,18 @@
       "blockedBy": [],
       "createdAt": 1796819381725,
       "updatedAt": 1796832022649
+    },
+    {
+      "id": "26",
+      "subject": "Real Ed25519 identity-card signatures + daemon GetIdentity RPC (retire toy-hash theater)",
+      "description": "identity.rs signs cards with md5_digest_approx (a public-field hash, no secret) — anyone can forge a \"verified\" card. Replace with real Ed25519 (ed25519-dalek already in deps for bobcoin signing): real keypair, sign payload, verify against embedded public key, real challenge-response for verify_peer_handshake. Desktop must persist the keypair in key_store so the fingerprint is stable (retires mobile-placeholder-fingerprint theater). Wire a GetIdentity daemon RPC so mobile SettingsScreen shows real fingerprint or honest \"not connected\". Update wire-contract MANUAL + daemon-commands, reality-audit ledger, tests.",
+      "status": "in_progress",
+      "activeForm": "Implementing real Ed25519 identity signatures",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796849594614,
+      "updatedAt": 1796849801224
     }
   ]
 }
