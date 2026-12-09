@@ -405,3 +405,22 @@ Four bounded cycles after the BOB proof, all pushed:
 - Windows `timeout.exe` is a SLEEP command, not coreutils — but Git Bash usually shadows it with `/usr/bin/timeout`. `command -v timeout` settles which one you have before debugging phantom hangs.
 
 **Standing state:** bobble `bb477c0` (v1.20.13), bobcoin `e6ee20bd`, all suites green, both assets live-proven (XMR `c35051bf…`, BOB `542c158d…`, both `sent → confirmed`). Blocked inputs unchanged: Matrix creds (M8), staged mainnet wallet-rpc, Actions billing, muse.ai/Edge CDP.
+
+## Session 2026-12-09 (v1.20.14) — [pi coding agent in C:\Users\hyper\workspace\bobble] — CONSENSUS FUZZER (IDEAS #1), 3 DRIFT BUGS FIXED
+
+**Shipped:** `scripts/consensus-fuzz.mjs` (deterministic, seeded adversarial block-vector generator — imports the real `bobcoin-consensus/Block.js` as oracle, never reimplements it), `omnicore-engine/tests/data/consensus-fuzz-vectors.json` (300 vectors; regen = `node scripts/consensus-fuzz.mjs 300`, must stay byte-identical), and Rust test `test_consensus_fuzz_vectors_match_node_block_js` (rebuilds each block field-by-field from the vectors, bypassing serde, asserts `BobcoinBlock::calculate_hash` byte-for-byte against the node's hash).
+
+**Found + fixed three REAL consensus drift bugs (`payments.rs`)** — each one would make the Rust engine and the node disagree about a block's identity on a live chain:
+1. **Float-to-string:** Rust `Display` vs JS `Number.prototype.toString` — `1e21`/`1e-7`/`-0` class (`1000000000000000000000`/`0.0000001`/`-0` vs `1e+21`/`1e-7`/`0`). Fixed with `js_number_to_string` implementing ECMAScript `ToString` exactly (fixed notation for 1e-6 ≤ |x| < 1e21, exponential outside, signed exponents).
+2. **JSON key order:** serde_json serializes object keys sorted (BTreeMap), JS is insertion-order. Fixed with serde_json `preserve_order` + insertion-order walk in `js_stringify`.
+3. **Float parse precision:** serde_json's default parser is NOT correctly-rounded — it lands 1 ULP off JS/Python's parse on 17-digit decimals (`123456789.12345679` and `123456789.1234568` are different doubles with different hashes). Fixed with serde_json `float_roundtrip`.
+
+Plus explicit `js_quote` (JSON.stringify-exact escaping incl. `\b`/`\f`/lowercase `\u00xx`, for values AND keys) so the escaping contract is written down and pinned by the control-byte vectors, not inherited from serde_json's internals.
+
+**Non-obvious lessons for successors:**
+- **Splicing test code before a marker `fn` line steals the line's `#[test]` attribute** — the fixture test silently stopped running while the new test double-registered. Symptom: `--list` shows a name twice with one `fn` in source. When inserting before a marker, re-home the marker's attributes explicitly.
+- serde_json features are **load-bearing for consensus**: `preserve_order` + `float_roundtrip` (guarded by a Cargo.toml comment). A routine dep bump or "cleanup" that drops them reintroduces drift with zero compile errors. The fuzz test is the tripwire.
+- Cross-language parity is fastest settled by a 10-line probe on each side (node `-e` vs `rustc` scratch) that prints both formats for the suspect values — minutes, versus reading ECMA-262/ryu format specs and guessing. Trust the probe over the spec memory.
+- Python's `json` repr and the failure-printout can disagree with the file's raw text; grep the raw tokens in the vectors file before theorizing about which double is involved.
+
+**Standing state:** bobble main (v1.20.14, this commit), bobcoin `e6ee20bd`, all suites green (161 engine incl. fuzz + 24 desktop + 4 mobile). Blocked inputs unchanged: Matrix creds (M8), staged mainnet wallet-rpc, Actions billing, muse.ai/Edge CDP.

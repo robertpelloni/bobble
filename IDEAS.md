@@ -47,6 +47,10 @@ For each repo, think creatively to generate aggressive ideas for pivots, refacto
    thousands of random block shapes in Rust, hash them with both implementations, assert
    byte-equality every time. A drift bug in consensus code is the one bug class that
    loses real money silently — hunt it mechanically.
+   **→ SHIPPED (v1.20.14):** `scripts/consensus-fuzz.mjs` + 300 pinned vectors +
+   `test_consensus_fuzz_vectors_match_node_block_js`. It found 3 real drift bugs
+   on first contact (float formatting, key order, float-parse ULP). Keep it
+   running; regenerate vectors only with the same seed/shape matrix.
 2. **Theater detector (productizable).** This session got burned by demo surfaces returning
    `Math.random()` hashes and per-boot random wallets. Build a static+dynamic "reality
    audit" CLI that flags: random-valued "hashes", unbacked balances, keys regenerated per
