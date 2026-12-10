@@ -97,7 +97,7 @@ Granular short-term features, immediate bug fixes, and explicit tasks.
 - [x] Implement hardware-accelerated video decoder pipeline and IDR synchronization in `omnicore-engine/src/call.rs`. *(simulated / in-memory only — not live-verified; no hardware decoder was ever driven)*
 - [x] Implement hedged multi-path racing router and circuit dynamic cooldown jitter in `omnicore-engine/src/router.rs`.
 - [x] Implement multi-bridge mesh relay hedged broadcast in `omnicore-engine/src/federation.rs`. *(in-memory implementation + tests)*
-- [ ] Verify multi-bridge mesh relay hedged broadcast across 5 platforms. (Previously checked — that verification never happened; the broadcast has only ever run in-memory against mock bridges.)
+- [x] Verify multi-bridge mesh relay hedged broadcast across 5 platforms. *(v1.20.23: two engine tests — mesh relay deep cascade (4 dead bridges + 1 live) and hedged racing across 5 registered bridges. Mock transports: this verifies routing/cascade logic, not live delivery to real networks — that still needs the credentialled delivery proof above. The racing test caught a real bug: `route_hedged_racing` only ever raced 2 candidates regardless of `max_parallel_candidates`, silently ignoring platforms 3-5; now it races the full candidate set and drains in completion order.)*
 - [x] Implement adaptive multi-pass fallback retry routing with half-open circuit recovery in `omnicore-engine/src/router.rs`.
 - [x] Implement flapping network resilience with exponential circuit cooldown backoff in `omnicore-engine/src/router.rs`.
 - [x] Implement federated batch broadcast with concurrency rate limiting under heavy load in `omnicore-engine/src/federation.rs`.

@@ -2,6 +2,19 @@
 
 Summarize everything learned during the session that was not obvious at the start. Document the entire session history, findings, structural shifts, and system memories.
 
+## Session 2026-12-09 (v1.20.23) — [pi coding agent in C:\Users\hyper\workspace\bobble] — 5-platform broadcast verification (task #29)
+
+**Shipped: the "verified across 5 platforms" gap is closed — and the verification work caught a real bug.** New `test_mesh_relay_five_platform_deep_cascade` (mesh gateway cascades through 4 dead bridges before the 5th delivers) and `test_route_hedged_racing_across_five_platforms`. The racing test failed immediately against the real code: `route_hedged_racing` raced exactly TWO candidates regardless of `max_parallel_candidates` — the rest of the candidate chain was computed and then silently dropped ("both candidates failed" while a working bridge sat at position 5). The race loop now spawns every selected candidate (first immediate, rest after the hedge delay) and drains via `futures_util::future::select_all` in completion order: first success aborts the rest, failures record per-bridge metrics and the race continues.
+
+**Findings:**
+1. "Previously checked" in TODO.md meant nothing was verified — writing the test first is what surfaced the defect. The mock-transport test suite is real coverage for routing logic even though live-network delivery is still blocked on credentials.
+2. The old two-candidate `tokio::select!` block was ~120 lines of duplicated primary/secondary handling; the N-candidate loop is shorter and handles all failures with a complete error list.
+3. `futures_util` was already a dependency (select_all used for drain-in-completion-order) — no new deps needed.
+
+**Verification:** engine 167/167 (both new tests pass), UI 24/24, reality-audit green (empty ledger), wire-contract conformance green. TODO.md:100 marked done with an honest caveat: mock transports verify routing logic, not live delivery.
+
+**Standing state:** bobble main (v1.20.23). No known theater remains. Blocked inputs unchanged: Matrix/signald/Discord creds (M8 live bridge + the credentialled delivery proof), staged mainnet wallet-rpc, GitHub Actions billing (CI), muse.ai re-login.
+
 ## Session 2026-12-09 (v1.20.22) — [pi coding agent in C:\Users\hyper\workspace\bobble] — Ratchet toy KDF + synthetic pre-keys retired (task #28)
 
 **Shipped: the reality-audit ledger is now EMPTY — every known theater stand-in has been replaced with real cryptography.** `RatchetSession` chain stepping is real HMAC-SHA256 (msg_key = HMAC(chain, "msg"||counter), chain' = HMAC(chain, "next")) with HKDF-SHA256 domain-separated send/recv chain derivation from the handshake secret; the old wrapping_mul(31) byte mixer was invertible, so it gave no forward secrecy at all. `PreKeyBundle::generate_ephemeral_bundle` now takes the publisher's real `IdentityKeypair`, generates 32-byte getrandom one-time pre-keys (fail-closed), and Ed25519-signs the signed pre-key so peers can verify offline; `verify_signature()` is fail-closed and a swap-the-key test proves the binding. Desktop signs bundles with the persisted local identity key.

@@ -1313,171 +1313,90 @@ impl MultipathRouter {
             return self.route_with_optimal_cascade(payload, raced_candidates[0], &[], now_epoch).await;
         }
 
-        // Race candidate bridges
-        let primary_cand = raced_candidates[0];
-        let secondary_cand = raced_candidates[1];
-
-        let bridge_primary_opt = {
-            let reg = self.registry.read().await;
-            reg.get(primary_cand)
-        };
-        let bridge_secondary_opt = {
-            let reg = self.registry.read().await;
-            reg.get(secondary_cand)
-        };
-
-        let (b1, b2) = match (bridge_primary_opt, bridge_secondary_opt) {
-            (Some(b1), Some(b2)) => (b1, b2),
-            (Some(b1), None) => {
-                let bridge = b1.read().await;
-                bridge.send_message(payload).await?;
-                let state = if primary_cand == primary {
-                    DeliveryState::Delivered
-                } else {
-                    DeliveryState::FallbackTriggered {
-                        from: primary,
-                        to: primary_cand,
-                        reason: "Fallback candidate selected".to_string(),
-                    }
-                };
-                return Ok((primary_cand, state));
-            }
-            (None, Some(b2)) => {
-                let bridge = b2.read().await;
-                bridge.send_message(payload).await?;
-                return Ok((
-                    secondary_cand,
-                    DeliveryState::FallbackTriggered {
-                        from: primary,
-                        to: secondary_cand,
-                        reason: "Primary bridge unpopulated in registry".to_string(),
-                    },
-                ));
-            }
-            (None, None) => return Err(anyhow!("No valid bridges found to race")),
-        };
-
-        let p1 = payload.clone();
-        let p2 = payload.clone();
-        let delay_ms = policy.hedge_delay_ms;
-
-        let primary_task = {
-            let b1 = b1.clone();
-            async move {
-                let start = std::time::Instant::now();
-                let res = {
-                    let bridge = b1.read().await;
-                    bridge.send_message(&p1).await
-                };
-                (primary_cand, res, start.elapsed().as_millis() as u64)
-            }
-        };
-
-        let secondary_task = {
-            let b2 = b2.clone();
-            async move {
+        // Race every selected candidate concurrently (the first immediately,
+        // the rest after the hedge delay) and take the first success. The
+        // pre-v1.20.23 code raced exactly two candidates no matter how large
+        // `max_parallel_candidates` was: a five-platform race silently ignored
+        // platforms 3-5 and reported "both candidates failed". Caught by
+        // test_route_hedged_racing_across_five_platforms.
+        let mut handles = Vec::new();
+        for (idx, &cand) in raced_candidates.iter().enumerate() {
+            let bridge_opt = {
+                let reg = self.registry.read().await;
+                reg.get(cand)
+            };
+            let Some(bridge) = bridge_opt else {
+                continue; // unregistered candidate cannot race
+            };
+            let p = payload.clone();
+            let delay_ms = if idx == 0 { 0 } else { policy.hedge_delay_ms };
+            handles.push(tokio::spawn(async move {
                 if delay_ms > 0 {
                     tokio::time::sleep(tokio::time::Duration::from_millis(delay_ms)).await;
                 }
                 let start = std::time::Instant::now();
                 let res = {
-                    let bridge = b2.read().await;
-                    bridge.send_message(&p2).await
+                    let b = bridge.read().await;
+                    b.send_message(&p).await
                 };
-                (secondary_cand, res, start.elapsed().as_millis() as u64)
-            }
-        };
+                (cand, res, start.elapsed().as_millis() as u64)
+            }));
+        }
 
-        let mut primary_handle = tokio::spawn(primary_task);
-        let mut secondary_handle = tokio::spawn(secondary_task);
+        if handles.is_empty() {
+            return Err(anyhow!("No valid bridges found to race"));
+        }
 
-        tokio::select! {
-            res_prim = &mut primary_handle => {
-                let (cand, res, lat) = res_prim.map_err(|e| anyhow!("Primary task join failed: {}", e))?;
-                match res {
-                    Ok(_) => {
-                        secondary_handle.abort();
-                        let mut reg = self.registry.write().await;
-                        reg.record_delivery_metrics(cand, lat, true, now_epoch);
-                        let state = if cand == primary {
-                            DeliveryState::Delivered
-                        } else {
-                            DeliveryState::FallbackTriggered {
-                                from: primary,
-                                to: cand,
-                                reason: "Optimal candidate won hedged race".to_string(),
-                            }
-                        };
-                        Ok((cand, state))
-                    }
-                    Err(err) => {
-                        {
-                            let mut reg = self.registry.write().await;
-                            reg.record_delivery_metrics(cand, lat, false, now_epoch);
-                        }
-                        eprintln!("Hedged racing primary [{}] failed: {}. Awaiting secondary...", cand.as_str(), err);
-                        let (sec_cand, sec_res, sec_lat) = secondary_handle.await.map_err(|e| anyhow!("Secondary task join failed: {}", e))?;
-                        let mut reg2 = self.registry.write().await;
-                        if sec_res.is_ok() {
-                            reg2.record_delivery_metrics(sec_cand, sec_lat, true, now_epoch);
-                            Ok((sec_cand, DeliveryState::FallbackTriggered {
-                                from: primary,
-                                to: sec_cand,
-                                reason: format!("Hedged racing fallback won: primary candidate error: {}", err),
-                            }))
-                        } else {
-                            reg2.record_delivery_metrics(sec_cand, sec_lat, false, now_epoch);
-                            Err(anyhow!("Hedged racing failed: both candidates failed"))
-                        }
-                    }
+        // Drain racers in completion order: the first success aborts the
+        // rest (tail-latency win), every failure is recorded and the race
+        // continues until one succeeds or all have failed.
+        let mut pending = handles;
+        let mut failures: Vec<String> = Vec::new();
+        while !pending.is_empty() {
+            let (joined, _idx, rest) = futures_util::future::select_all(pending).await;
+            pending = rest;
+            let (cand, res, lat) = match joined {
+                Ok(triple) => triple,
+                Err(join_err) => {
+                    eprintln!("Hedged racing task join failed: {}. Racing remaining...", join_err);
+                    failures.push(format!("task join failed: {}", join_err));
+                    continue;
                 }
-            }
-            res_sec = &mut secondary_handle => {
-                let (cand, res, lat) = res_sec.map_err(|e| anyhow!("Secondary task join failed: {}", e))?;
-                match res {
-                    Ok(_) => {
-                        primary_handle.abort();
+            };
+            match res {
+                Ok(_) => {
+                    for h in &pending {
+                        h.abort();
+                    }
+                    let mut reg = self.registry.write().await;
+                    reg.record_delivery_metrics(cand, lat, true, now_epoch);
+                    let state = if cand == primary {
+                        DeliveryState::Delivered
+                    } else {
+                        DeliveryState::FallbackTriggered {
+                            from: primary,
+                            to: cand,
+                            reason: "Optimal candidate won hedged race".to_string(),
+                        }
+                    };
+                    return Ok((cand, state));
+                }
+                Err(err) => {
+                    {
                         let mut reg = self.registry.write().await;
-                        reg.record_delivery_metrics(cand, lat, true, now_epoch);
-                        let state = if cand == primary {
-                            DeliveryState::Delivered
-                        } else {
-                            DeliveryState::FallbackTriggered {
-                                from: primary,
-                                to: cand,
-                                reason: "Hedged race won by secondary candidate".to_string(),
-                            }
-                        };
-                        Ok((cand, state))
+                        reg.record_delivery_metrics(cand, lat, false, now_epoch);
                     }
-                    Err(err) => {
-                        {
-                            let mut reg = self.registry.write().await;
-                            reg.record_delivery_metrics(cand, lat, false, now_epoch);
-                        }
-                        eprintln!("Hedged secondary [{}] failed: {}. Awaiting primary...", cand.as_str(), err);
-                        let (prim_cand, prim_res, prim_lat) = primary_handle.await.map_err(|e| anyhow!("Primary task join failed: {}", e))?;
-                        let mut reg2 = self.registry.write().await;
-                        if prim_res.is_ok() {
-                            reg2.record_delivery_metrics(prim_cand, prim_lat, true, now_epoch);
-                            let state = if prim_cand == primary {
-                                DeliveryState::Delivered
-                            } else {
-                                DeliveryState::FallbackTriggered {
-                                    from: primary,
-                                    to: prim_cand,
-                                    reason: "Primary candidate won after secondary failure".to_string(),
-                                }
-                            };
-                            Ok((prim_cand, state))
-                        } else {
-                            reg2.record_delivery_metrics(prim_cand, prim_lat, false, now_epoch);
-                            Err(anyhow!("Hedged racing failed: both candidates failed"))
-                        }
-                    }
+                    eprintln!("Hedged racing candidate [{}] failed: {}. Racing remaining...", cand.as_str(), err);
+                    failures.push(format!("{}: {}", cand.as_str(), err));
                 }
             }
         }
+
+        Err(anyhow!(
+            "Hedged racing failed: all {} candidates failed [{}]",
+            raced_candidates.len(),
+            failures.join("; ")
+        ))
     }
 
     /// Dispatches with an adaptive multi-pass fallback cascade with per-candidate retry budgets.
@@ -3492,6 +3411,60 @@ mod tests {
         match state {
             DeliveryState::FallbackTriggered { to, .. } => {
                 assert_eq!(to, ProtocolKind::Matrix);
+            }
+            _ => panic!("Expected fallback delivery state"),
+        }
+    }
+
+    /// Hedged racing across five platforms: four dead candidates and one live
+    /// one, with the max-parallel window spanning the whole chain. Verifies the
+    /// 5-platform fan-out the TODO.md gap called out (mock transports — this
+    /// exercises the racing/cascade logic, not live network delivery).
+    #[tokio::test]
+    async fn test_route_hedged_racing_across_five_platforms() {
+        use crate::bridges::discord::DiscordBridge;
+        use crate::bridges::nostr::NostrBridge;
+        use crate::bridges::simplex::SimplexBridge;
+
+        let mut registry = BridgeRegistry::new();
+
+        // Four uninitialized mocks fail dispatch; only Sms delivers.
+        registry.register(ProtocolKind::Signal, Box::new(SignalBridge::new_mock()));
+        registry.register(ProtocolKind::Discord, Box::new(DiscordBridge::new_mock()));
+        registry.register(ProtocolKind::Simplex, Box::new(SimplexBridge::new_mock()));
+        registry.register(ProtocolKind::Nostr, Box::new(NostrBridge::new_mock()));
+        let mut sms = SmsBridge::new_mock();
+        sms.initialize().await.unwrap();
+        registry.register(ProtocolKind::Sms, Box::new(sms));
+
+        let router = MultipathRouter::new(Arc::new(RwLock::new(registry)));
+
+        let payload = MessagePayload {
+            recipient_id: "+15550000002".to_string(),
+            content: "Five-platform hedged racing probe".to_string(),
+            fallback_protocol: "Sms".to_string(),
+        };
+
+        let policy = HedgedRoutingPolicy {
+            hedge_delay_ms: 0, // launch all candidates concurrently
+            max_parallel_candidates: 5,
+        };
+
+        let (winner, state) = router
+            .route_hedged_racing(
+                &payload,
+                ProtocolKind::Signal,
+                &[ProtocolKind::Discord, ProtocolKind::Simplex, ProtocolKind::Nostr, ProtocolKind::Sms],
+                policy,
+                1700000000,
+            )
+            .await
+            .expect("Hedged racing should land on the fifth platform");
+
+        assert_eq!(winner, ProtocolKind::Sms);
+        match state {
+            DeliveryState::FallbackTriggered { to, .. } => {
+                assert_eq!(to, ProtocolKind::Sms);
             }
             _ => panic!("Expected fallback delivery state"),
         }

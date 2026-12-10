@@ -483,4 +483,67 @@ mod tests {
             _ => panic!("Expected FallbackTriggered state"),
         }
     }
+
+    /// Five-platform deep cascade: the mesh gateway falls through four dead
+    /// bridges before the fifth delivers. Closes the TODO.md gap that the
+    /// multi-bridge mesh relay broadcast was only ever checked on 2-3 bridges.
+    /// Mock transports throughout — this verifies the routing/cascade logic,
+    /// not live delivery to real networks.
+    #[tokio::test]
+    async fn test_mesh_relay_five_platform_deep_cascade() {
+        use std::sync::Arc;
+        use tokio::sync::RwLock;
+        use crate::bridge::ProtocolBridge;
+        use crate::bridges::discord::DiscordBridge;
+        use crate::bridges::matrix::MatrixBridge;
+        use crate::bridges::nostr::NostrBridge;
+        use crate::bridges::signal::SignalBridge;
+        use crate::bridges::simplex::SimplexBridge;
+        use crate::bridges::sms::SmsBridge;
+        use crate::router::BridgeRegistry;
+
+        let mut registry = BridgeRegistry::new();
+
+        // Four uninitialized mocks fail dispatch — only the fifth delivers.
+        registry.register(ProtocolKind::Signal, Box::new(SignalBridge::new_mock()));
+        registry.register(ProtocolKind::Discord, Box::new(DiscordBridge::new_mock()));
+        registry.register(ProtocolKind::Simplex, Box::new(SimplexBridge::new_mock()));
+        registry.register(ProtocolKind::Nostr, Box::new(NostrBridge::new_mock()));
+        let mut sms = SmsBridge::new_mock();
+        <SmsBridge as ProtocolBridge>::initialize(&mut sms).await.unwrap();
+        registry.register(ProtocolKind::Sms, Box::new(sms));
+
+        let router = MultipathRouter::new(Arc::new(RwLock::new(registry)));
+        let adapter = MeshRelayBridgeAdapter::new("gateway_node_five");
+
+        let packet = MeshPacket::new(
+            "pkt_five_platforms",
+            "offline_p2p_node",
+            "+15550000001",
+            5,
+            MeshTransportType::BleMesh,
+            b"Five-platform cascade probe".to_vec(),
+            1700000000,
+        );
+
+        // Full 5-deep chain: Signal -> Discord -> Simplex -> Nostr -> Sms.
+        let (chosen, state) = adapter
+            .forward_mesh_packet_to_external_bridge(
+                &packet,
+                &router,
+                ProtocolKind::Signal,
+                &[ProtocolKind::Discord, ProtocolKind::Simplex, ProtocolKind::Nostr, ProtocolKind::Sms],
+            )
+            .await
+            .expect("Fifth bridge should deliver after four failures");
+
+        assert_eq!(chosen, ProtocolKind::Sms);
+        match state {
+            DeliveryState::FallbackTriggered { from, to, .. } => {
+                assert_eq!(from, ProtocolKind::Signal);
+                assert_eq!(to, ProtocolKind::Sms);
+            }
+            _ => panic!("Expected FallbackTriggered state"),
+        }
+    }
 }
