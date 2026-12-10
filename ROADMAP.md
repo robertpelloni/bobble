@@ -47,7 +47,7 @@ Major, long-term structural milestones and structural plans.
 - Mobile daemon settings, Tor SOCKS5 proxy, and cryptographic identity pairing.
 
 ## Milestone 5: Production Hardening, Key Ratchets & Native Performance (Partially completed)
-- Double Ratchet session persistence and X3DH pre-key bundles in SQLCipher key_store (`ratchet.rs`).
+- Double Ratchet session persistence and X3DH-inspired pre-key bundles in SQLCipher key_store (`ratchet.rs`) — real crypto since v1.20.22: HMAC-SHA256 one-way chain stepping + HKDF-SHA256 chain derivation, 32-byte getrandom pre-keys signed by the publisher's Ed25519 identity key. Not yet full X3DH: the signed pre-key is not an X25519 DH key, so the handshake derives from a shared secret supplied by the transport rather than an asymmetric DH exchange (tracked below).
 - WebSocket IPC daemon server with session-targeted event broadcasting (`server.rs`).
 - Cross-platform federation and multi-tier cascade routing with circuit breakers (`router.rs`, `federation.rs`) — in-memory, tested against mock transports.
 - ~~Matrix and Discord bridge delivery reliability and retry loops (`bridges/`)~~ — **removed as a claim (2026-11-19):** the "retry loops" printed an attempt line and returned success without sending anything. There is no live delivery to be reliable about yet; see the open milestone below.
