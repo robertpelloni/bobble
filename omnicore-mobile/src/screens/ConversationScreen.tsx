@@ -18,6 +18,8 @@ interface Message {
   protocol: string;
   timestamp: string;
   isOutgoing: boolean;
+  /** Emoji reactions ({emoji, author}) — parity tier, same as the web twin. */
+  reactions: { emoji: string; author: string }[];
 }
 
 export const ConversationScreen: React.FC = () => {
@@ -29,6 +31,7 @@ export const ConversationScreen: React.FC = () => {
       protocol: 'Signal',
       timestamp: '11:05 AM',
       isOutgoing: false,
+      reactions: [],
     },
     {
       id: 'm2',
@@ -37,10 +40,27 @@ export const ConversationScreen: React.FC = () => {
       protocol: 'Matrix',
       timestamp: '11:06 AM',
       isOutgoing: true,
+      reactions: [],
     },
   ]);
+
+  // Toggle an emoji reaction: second tap with the same emoji removes it,
+  // matching the web twin and every reference messenger.
+  const toggleReaction = (messageId: string, emoji: string) => {
+    setMessages((prev) => prev.map((m) => {
+      if (m.id !== messageId) return m;
+      const mine = m.reactions.findIndex((r) => r.emoji === emoji && r.author === 'local_user');
+      const reactions = mine >= 0
+        ? m.reactions.filter((_, i) => i !== mine)
+        : [...m.reactions, { emoji, author: 'local_user' }];
+      return { ...m, reactions };
+    }));
+  };
   const [input, setInput] = useState('');
-  const [primaryProto, setPrimaryProto] = useState('Signal');
+  // Transport shown in the header/composer. A constant: the parity tier shows
+  // transport state but doesn't expose a protocol picker (competitors don't
+  // either) — the engine's routing profile owns the actual choice.
+  const primaryProto = 'Signal';
   const [daemonOnline, setDaemonOnline] = useState(false);
 
   // Connect to the engine daemon and subscribe to global events. Offline is
@@ -68,6 +88,7 @@ export const ConversationScreen: React.FC = () => {
       protocol: viaDaemon ? `${primaryProto} (via daemon)` : primaryProto,
       timestamp: 'Just now',
       isOutgoing: true,
+      reactions: [],
     };
     setMessages((prev) => [...prev, newMsg]);
     setInput('');
@@ -101,6 +122,22 @@ export const ConversationScreen: React.FC = () => {
               <Text style={styles.timeText}>{item.timestamp}</Text>
             </View>
             <Text style={styles.contentText}>{item.content}</Text>
+            {item.reactions.length > 0 && (
+              <View style={styles.reactionRow}>
+                {Object.entries(item.reactions.reduce((acc, r) => { acc[r.emoji] = (acc[r.emoji] ?? 0) + 1; return acc; }, {} as Record<string, number>)).map(([emoji, count]) => (
+                  <TouchableOpacity key={emoji} style={styles.reactionChip} onPress={() => toggleReaction(item.id, emoji)}>
+                    <Text style={styles.reactionChipText}>{emoji} {count}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
+            <View style={styles.reactionRow}>
+              {['👍', '❤️', '😂', '🎉'].map((emoji) => (
+                <TouchableOpacity key={emoji} style={styles.reactionButton} onPress={() => toggleReaction(item.id, emoji)} accessibilityLabel={`React ${emoji}`}>
+                  <Text style={styles.reactionButtonText}>{emoji}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
             <Text style={styles.protocolFooter}>Transport: {item.protocol}</Text>
           </View>
         )}
@@ -187,6 +224,35 @@ const styles = StyleSheet.create({
     color: '#93c5fd',
     fontSize: 10,
     marginTop: 6,
+  },
+  reactionRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 6,
+  },
+  reactionChip: {
+    backgroundColor: '#1e293b',
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderWidth: 1,
+    borderColor: '#334155',
+  },
+  reactionChipText: {
+    color: '#e2e8f0',
+    fontSize: 11,
+  },
+  reactionButton: {
+    backgroundColor: '#0f172a',
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderWidth: 1,
+    borderColor: '#1e293b',
+  },
+  reactionButtonText: {
+    fontSize: 12,
   },
   inputBar: {
     flexDirection: 'row',

@@ -95,4 +95,5 @@ a non-string/number `id` (object, bool, array) is dropped, never reflected.
 | `SendPayment` | `asset` (monero\|bobcoin), `amount_base: u64`, `to`, `memo?` | Returns txid/block hash on real acceptance, verbatim backend error otherwise. |
 | `CreatePaymentRequest` | `counterparty`, `asset`, `amount_base: u64`, `thread_id?`, `memo?` | No wallet interaction; row lands as `requested`. |
 | `SendMessage` | `recipient_id`, `content`, `primary_protocol`, `fallback_protocol?` | Routes through the profile dispatcher. |
+| `ReactToMessage` | `message_id: i64`, `emoji`, `author` | Toggle an emoji reaction on a stored message (parity tier — every reference messenger has reactions). Second identical call removes it. `details`: `{message_id, emoji, added, reactions: [{emoji, author}]}`. Errors `503` when no ledger is attached, `400` on an empty emoji. |
 | `SyncFederation` | `channel_id`, `since_clock: {peer: u64}` | Causal-history reconciliation. |

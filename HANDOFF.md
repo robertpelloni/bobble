@@ -2,6 +2,19 @@
 
 Summarize everything learned during the session that was not obvious at the start. Document the entire session history, findings, structural shifts, and system memories.
 
+## Session 2026-12-09 (v1.20.24) — [pi coding agent in C:\Users\hyper\workspace\bobble] — Message reactions (task #30, parity gap)
+
+**Shipped: emoji reactions end to end — the biggest universal parity gap from docs/ai/design/ui-parity.md is closed.** Engine: `message_reactions` table (PK (message_id, emoji, author), FK CASCADE), `Database::toggle_reaction` (second tap removes = parity semantics) and `get_reactions`; `ConversationMessage.reactions: Vec<MessageReaction>` with `serde(default)` so pre-reaction snapshots still parse. Daemon: `ReactToMessage {message_id, emoji, author}` RPC variant (11th request) with honest 400 on empty emoji and 503 when no ledger attached; wire contract three-way (server.rs + MANUAL.md + daemon-commands.mjs) green at 11 requests / 20 smoke cases. Desktop: `react_to_message` Tauri command — `db_*` messages toggle in SQLCipher (persisted), demo `msg_*` messages toggle in session memory; `MessageItem.reactions` flows through get_messages + restore. Web: reaction chips with counts + hover quick-react row on every bubble. Mobile: same chips + toggle in ConversationScreen.
+
+**Findings:**
+1. Adding a field to `MessageItem` breaks EVERY initializer — 4 silent ones in main.rs (outbox retry, attachment record, send path, a test) surfaced only under `cargo test -p omnicore-ui`.
+2. `setPrimaryProto` was an unused React hooks setter (oxlint STOP finding) — the mobile screen never had a protocol picker. Fixed honestly: transport display is a constant with a comment (parity tier shows state, doesn't expose switching — competitors don't either).
+3. The daemon smoke cases for reactions only hit error branches (empty emoji, missing fields) on purpose — a real toggle mutates the shared ledger; the engine unit test covers the toggle path instead.
+
+**Verification:** engine 168/168 (new: reactions toggle + history), UI 24/24, web tsc clean, mobile 17/17 + tsc clean, wire-contract conformance green (11 requests), reality-audit green (empty ledger).
+
+**Standing state:** bobble main (v1.20.24). No known theater. Blocked inputs unchanged: Matrix/signald/Discord creds (M8 live bridge + credentialled delivery proof), staged mainnet wallet-rpc, GitHub Actions billing (CI), muse.ai re-login. Remaining parity TODOs: stories, threads, typing indicators, disappearing timers, pinned grid, layout-variant program, brand tokens.
+
 ## Session 2026-12-09 (v1.20.23) — [pi coding agent in C:\Users\hyper\workspace\bobble] — 5-platform broadcast verification (task #29)
 
 **Shipped: the "verified across 5 platforms" gap is closed — and the verification work caught a real bug.** New `test_mesh_relay_five_platform_deep_cascade` (mesh gateway cascades through 4 dead bridges before the 5th delivers) and `test_route_hedged_racing_across_five_platforms`. The racing test failed immediately against the real code: `route_hedged_racing` raced exactly TWO candidates regardless of `max_parallel_candidates` — the rest of the candidate chain was computed and then silently dropped ("both candidates failed" while a working bridge sat at position 5). The race loop now spawns every selected candidate (first immediate, rest after the hedge delay) and drains via `futures_util::future::select_all` in completion order: first success aborts the rest, failures record per-bridge metrics and the race continues.

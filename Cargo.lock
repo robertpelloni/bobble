@@ -3351,7 +3351,7 @@ dependencies = [
 
 [[package]]
 name = "omnicore-engine"
-version = "1.20.22"
+version = "1.20.23"
 dependencies = [
  "anyhow",
  "async-trait",

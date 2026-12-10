@@ -69,6 +69,16 @@ pub enum DaemonRequest {
     /// `confirmed` via the attached PaymentManager's wallet backends.
     /// details: the per-row summary lines (verbatim honesty).
     CheckPaymentConfirmations,
+    /// Toggle an emoji reaction on a stored message (parity tier: every
+    /// reference messenger has reactions). Idempotent per (message, emoji,
+    /// author): a second identical call removes the reaction. `author`
+    /// identifies the reactor ("local_user" for the calling device).
+    /// details: { message_id, emoji, added, reactions: [{emoji, author}] }.
+    ReactToMessage {
+        message_id: i64,
+        emoji: String,
+        author: String,
+    },
 }
 
 /// Outgoing response payload from engine to client.
@@ -471,6 +481,9 @@ impl WebSocketServer {
                 self.create_payment_request_response(thread_id, &counterparty, &asset, amount_base, memo.as_deref())
             }
             DaemonRequest::CheckPaymentConfirmations => self.check_payment_confirmations_response().await,
+            DaemonRequest::ReactToMessage { message_id, emoji, author } => {
+                self.react_to_message_response(message_id, &emoji, &author)
+            }
         }
     }
 
@@ -691,6 +704,67 @@ impl WebSocketServer {
         DaemonResponse::Ok {
             message: format!("{} payment row(s)", rows.len()),
             details: Some(serde_json::json!(rows)),
+        }
+    }
+
+    /// ReactToMessage response: toggle an emoji reaction on a stored message
+    /// through the shared ledger (same SQLCipher database the embedder
+    /// writes). 503 when no ledger is attached — the daemon never fabricates
+    /// reaction state it cannot actually persist.
+    fn react_to_message_response(&self, message_id: i64, emoji: &str, author: &str) -> DaemonResponse {
+        if emoji.trim().is_empty() {
+            return DaemonResponse::Error {
+                code: 400,
+                reason: "emoji must not be empty".to_string(),
+            };
+        }
+        let Some(ledger) = &self.ledger else {
+            return DaemonResponse::Error {
+                code: 503,
+                reason: "ledger not attached to this daemon (set_ledger was never called)".to_string(),
+            };
+        };
+        // Scope the std Mutex tightly and never hold it across .await (there
+        // is no .await here, but the discipline holds for future changes).
+        let outcome = {
+            let guard = ledger.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(db) = guard.as_ref() else {
+                return DaemonResponse::Error {
+                    code: 503,
+                    reason: "ledger attached but the database is not open yet (init_engine has not run)".to_string(),
+                };
+            };
+            match db.toggle_reaction(message_id, emoji, author) {
+                Ok(added) => match db.get_reactions(message_id) {
+                    Ok(reactions) => (added, reactions),
+                    Err(e) => {
+                        return DaemonResponse::Error {
+                            code: 500,
+                            reason: format!("reaction read-back failed: {e}"),
+                        };
+                    }
+                },
+                Err(e) => {
+                    return DaemonResponse::Error {
+                        code: 500,
+                        reason: format!("reaction toggle failed: {e}"),
+                    };
+                }
+            }
+        };
+        let (added, reactions) = outcome;
+        DaemonResponse::Ok {
+            message: if added {
+                format!("reaction {emoji} added to message {message_id}")
+            } else {
+                format!("reaction {emoji} removed from message {message_id}")
+            },
+            details: Some(serde_json::json!({
+                "message_id": message_id,
+                "emoji": emoji,
+                "added": added,
+                "reactions": reactions,
+            })),
         }
     }
 

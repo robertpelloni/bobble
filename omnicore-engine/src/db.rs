@@ -96,7 +96,22 @@ impl Database {
             [],
         )?;
 
-        // 5. Encrypted Media Attachments
+        // 5b. Message reactions (parity-tier: every reference messenger has them).
+        // One row per (message, emoji, author) — a reactor changing their emoji
+        // removes the old row and inserts the new one via toggle_reaction.
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS message_reactions (
+                message_id INTEGER NOT NULL,
+                emoji TEXT NOT NULL,
+                author TEXT NOT NULL,
+                created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+                PRIMARY KEY (message_id, emoji, author),
+                FOREIGN KEY(message_id) REFERENCES messages(id) ON DELETE CASCADE
+            )",
+            [],
+        )?;
+
+        // 6. Encrypted Media Attachments
         conn.execute(
             "CREATE TABLE IF NOT EXISTS attachments (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -407,6 +422,42 @@ impl Database {
         Ok(())
     }
 
+    /// Toggles an emoji reaction on a message. Returns true when the reaction
+    /// was added, false when it was removed (second tap un-reacts, matching
+    /// the reference messengers). Idempotent per (message, emoji, author).
+    pub fn toggle_reaction(&self, message_id: i64, emoji: &str, author: &str) -> Result<bool> {
+        let existing = self.conn.execute(
+            "DELETE FROM message_reactions WHERE message_id = ?1 AND emoji = ?2 AND author = ?3",
+            params![message_id, emoji, author],
+        )?;
+        if existing > 0 {
+            return Ok(false); // un-reacted
+        }
+        self.conn.execute(
+            "INSERT INTO message_reactions (message_id, emoji, author) VALUES (?1, ?2, ?3)",
+            params![message_id, emoji, author],
+        )?;
+        Ok(true)
+    }
+
+    /// All reactions on one message, ordered for stable UI rendering.
+    pub fn get_reactions(&self, message_id: i64) -> Result<Vec<crate::models::MessageReaction>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT emoji, author FROM message_reactions WHERE message_id = ?1 ORDER BY created_at ASC, emoji ASC",
+        )?;
+        let rows = stmt.query_map(params![message_id], |row| {
+            Ok(crate::models::MessageReaction {
+                emoji: row.get(0)?,
+                author: row.get(1)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
     pub fn get_conversation_history(&self, contact_id: i64, limit: usize) -> Result<Vec<ConversationMessage>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, contact_id, protocol, sender, recipient, content, delivery_state, timestamp, is_outgoing
@@ -444,12 +495,19 @@ impl Database {
                 state,
                 timestamp,
                 is_outgoing: is_outgoing == 1,
+                reactions: Vec::new(), // filled below in one pass
             })
         })?;
 
         let mut msgs = Vec::new();
         for r in rows {
             msgs.push(r?);
+        }
+        // Attach reactions per message. N+1 here is bounded by `limit` (500 in
+        // practice) and the table is keyed on message_id — a JOIN would
+        // duplicate rows for multi-reaction messages and complicate ordering.
+        for m in &mut msgs {
+            m.reactions = self.get_reactions(m.id)?;
         }
         Ok(msgs)
     }
@@ -658,6 +716,35 @@ mod tests {
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].content, "Hello world!");
         assert!(!history[0].is_outgoing);
+
+        let _ = fs::remove_file(db_path);
+    }
+
+    #[test]
+    fn test_message_reactions_toggle_and_history() {
+        let db_path = "test_reactions.db";
+        let _ = fs::remove_file(db_path);
+
+        let db = Database::init(db_path, "test_key").expect("Failed to init db");
+        let contact_id = db.insert_contact("Bob", "bob_unified_1", ProtocolKind::Signal, &[]).unwrap();
+        let msg_id = db.record_message(contact_id, ProtocolKind::Signal, "Bob", "Me", "React to me", false).unwrap();
+
+        // First tap adds, second tap removes (parity semantics in every
+        // reference messenger).
+        assert!(db.toggle_reaction(msg_id, "👍", "local_user").unwrap());
+        assert!(!db.toggle_reaction(msg_id, "👍", "local_user").unwrap());
+        assert!(db.get_reactions(msg_id).unwrap().is_empty());
+
+        // Distinct emoji and distinct authors are independent rows.
+        assert!(db.toggle_reaction(msg_id, "👍", "local_user").unwrap());
+        assert!(db.toggle_reaction(msg_id, "👍", "bob_unified_1").unwrap());
+        assert!(db.toggle_reaction(msg_id, "🎉", "local_user").unwrap());
+        let reactions = db.get_reactions(msg_id).unwrap();
+        assert_eq!(reactions.len(), 3);
+
+        // History carries the reactions to the UI.
+        let history = db.get_conversation_history(contact_id, 10).unwrap();
+        assert_eq!(history[0].reactions.len(), 3);
 
         let _ = fs::remove_file(db_path);
     }

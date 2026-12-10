@@ -113,7 +113,7 @@ UI behavior; all OmniCore implementations are our own.)
 | Channels w/ sections | Team rooms | Collapsible sections | Organize | Groups/channels | Parity |
 | Threads + reply pane | Async discussion | Side pane | Reply inline | Planned (TODO) | Parity (future) |
 | Huddles | Quick audio | Header button | Start huddle | Calls (parity) | Parity |
-| Reactions | Fast ack | Emoji row under message | React | Planned (TODO) | Parity (future) |
+| Reactions | Fast ack | Emoji row under message | React | Message reactions (v1.20.24: engine store + daemon RPC + web/mobile toggle) | Parity |
 | Rich composer (format, attach, mention) | Structured msgs | Toolbar over input | Format | Composer (parity: attach + mention TODO) | Parity |
 | Canvas / Lists / Workflows | Team artifacts | Tabs in channel | Collaborate | Out of scope (backlog) | Parity (future) |
 | Search (messages/files/people) | Recall | Global search bar | Find anything | People search (parity); full-text message search (TODO) | Split |
@@ -230,5 +230,7 @@ may be promoted to default only with evidence.
 - [ ] Layout-variant implementations (Section 5) — tracked in TODO.md.
 - [ ] Brand token plumbing (Section 4) into Tailwind + RN styles — tracked
   in TODO.md.
-- [ ] Parity elements currently missing (stories, threads, reactions,
+- [ ] Parity elements currently missing (stories, threads,
   typing indicators, disappearing timers, pinned grid) — tracked in TODO.md.
+  *(reactions shipped v1.20.24: engine `message_reactions` store + daemon
+  `ReactToMessage` RPC + web/mobile toggle UI.)*

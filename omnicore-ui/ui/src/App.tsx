@@ -20,7 +20,7 @@ import { isElementVisible, nextSurface, surfaceFromLocation, SURFACE_STORAGE_KEY
 
 interface BridgeStatusInfo { name: string; protocol: string; status: string; endpoint: string; latency_ms: number; fallback_priority: number; connected: boolean; }
 interface ContactInfo { id: number; name: string; unified_id: string; primary_protocol: string; fallback_protocol: string; avatar_initials: string; status: string; mapped_protocols: string[]; }
-interface MessageItem { id: string; sender: string; recipient: string; content: string; protocol: string; timestamp: string; is_outgoing: boolean; status: string; }
+interface MessageItem { id: string; sender: string; recipient: string; content: string; protocol: string; timestamp: string; is_outgoing: boolean; status: string; reactions: { emoji: string; author: string }[]; }
 interface SystemMetrics { version: string; active_bridges: number; queued_messages: number; encryption: string; uptime_secs: number; server_running: boolean; }
 interface CapabilityInfo { area: string; name: string; description: string; engine_symbol: string; status: string; }
 interface RoutingProfileInfo { id: string; label: string; description: string; engine_symbol: string; recommended: boolean; }
@@ -61,9 +61,9 @@ const DEFAULT_BRIDGES: BridgeStatusInfo[] = [
 ];
 
 const DEFAULT_MESSAGES: MessageItem[] = [
-  { id: 'msg_1', sender: 'Alice Montgomery', recipient: 'You', content: 'Hey Robert! Is OmniCore cross-protocol routing active?', protocol: 'Signal', timestamp: '10:42 AM', is_outgoing: false, status: 'delivered' },
-  { id: 'msg_2', sender: 'You', recipient: 'Alice Montgomery', content: 'Yes — routing across Signal, Matrix, Simplex, and Discord seamlessly.', protocol: 'Signal (fallback: Matrix)', timestamp: '10:43 AM', is_outgoing: true, status: 'delivered' },
-  { id: 'msg_3', sender: 'Bob Sterling', recipient: 'You', content: 'Confirming bridge sync token received via Matrix homeserver.', protocol: 'Matrix', timestamp: '10:45 AM', is_outgoing: false, status: 'delivered' },
+  { id: 'msg_1', sender: 'Alice Montgomery', recipient: 'You', content: 'Hey Robert! Is OmniCore cross-protocol routing active?', protocol: 'Signal', timestamp: '10:42 AM', is_outgoing: false, status: 'delivered', reactions: [] },
+  { id: 'msg_2', sender: 'You', recipient: 'Alice Montgomery', content: 'Yes — routing across Signal, Matrix, Simplex, and Discord seamlessly.', protocol: 'Signal (fallback: Matrix)', timestamp: '10:43 AM', is_outgoing: true, status: 'delivered', reactions: [] },
+  { id: 'msg_3', sender: 'Bob Sterling', recipient: 'You', content: 'Confirming bridge sync token received via Matrix homeserver.', protocol: 'Matrix', timestamp: '10:45 AM', is_outgoing: false, status: 'delivered', reactions: [] },
 ];
 
 const DEFAULT_PROFILES: RoutingProfileInfo[] = [
@@ -133,6 +133,26 @@ export default function App() {
   const [contacts, setContacts] = useState(DEFAULT_CONTACTS);
   const [selectedContact, setSelectedContact] = useState(DEFAULT_CONTACTS[0]);
   const [messages, setMessages] = useState(DEFAULT_MESSAGES);
+  // Toggle an emoji reaction on a message. Persisted messages (db_* ids) go
+  // through the engine's SQLCipher store so the reaction survives restarts;
+  // in preview (no Tauri) it toggles locally so the affordance is testable.
+  const react = (messageId: string, emoji: string) => {
+    if (isTauri) {
+      invoke('react_to_message', { messageId, emoji }).then((r) => {
+        const reactions = r as { emoji: string; author: string }[];
+        setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, reactions } : m)));
+      }).catch((e) => setNotice(`Reaction failed: ${e}`));
+    } else {
+      setMessages((prev) => prev.map((m) => {
+        if (m.id !== messageId) return m;
+        const mine = (m.reactions ?? []).findIndex((x) => x.emoji === emoji && x.author === 'local_user');
+        const reactions = mine >= 0
+          ? (m.reactions ?? []).filter((_, i) => i !== mine)
+          : [...(m.reactions ?? []), { emoji, author: 'local_user' }];
+        return { ...m, reactions };
+      }));
+    }
+  };
   const [bridges, setBridges] = useState(DEFAULT_BRIDGES);
   const [profiles, setProfiles] = useState(DEFAULT_PROFILES);
   const [activeProfile, setActiveProfile] = useState('optimal_cascade');
@@ -519,6 +539,20 @@ export default function App() {
               <div key={msg.id} className={`flex flex-col space-y-1 ${msg.is_outgoing ? 'items-end' : 'items-start'}`}>
                 <div className="flex items-center gap-2 px-1"><span className="text-[11px] font-bold text-slate-400">{msg.sender}</span><span className="text-[10px] text-slate-500">{msg.timestamp}</span>{visible('transport-telemetry') && <span className="text-[9px] px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-sky-300" title="Network(s) that carried this message. A fallback note means the primary failed or timed out and OmniCore re-routed automatically.">{msg.protocol}</span>}</div>
                 <div className={`p-3.5 rounded-lg max-w-xl text-sm leading-relaxed ${msg.is_outgoing ? 'bg-sky-700 text-white' : 'bg-slate-800 border border-slate-700 text-slate-100'}`}>{msg.content}</div>
+                {(msg.reactions?.length ?? 0) > 0 && (
+                  <div className="flex flex-wrap gap-1 px-1" title="Emoji reactions — every reference messenger has them. Click an emoji below to add or remove yours.">
+                    {Object.entries((msg.reactions ?? []).reduce((acc, r) => { acc[r.emoji] = (acc[r.emoji] ?? 0) + 1; return acc; }, {} as Record<string, number>)).map(([emoji, count]) => (
+                      <button key={emoji} type="button" onClick={() => react(msg.id, emoji)} className="px-1.5 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-[11px] hover:border-sky-500" title={`${count} reaction${count > 1 ? 's' : ''} — click to toggle yours`}>
+                        {emoji} <span className="text-slate-400">{count}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="flex gap-1 px-1 opacity-0 hover:opacity-100 focus-within:opacity-100 transition-opacity" title="React to this message — clicking the same emoji twice removes your reaction.">
+                  {['👍', '❤️', '😂', '🎉', '😮', '😢'].map((emoji) => (
+                    <button key={emoji} type="button" onClick={() => react(msg.id, emoji)} className="px-1.5 py-0.5 rounded bg-slate-900/70 border border-slate-800 text-[11px] hover:border-sky-500 hover:bg-slate-800" aria-label={`React ${emoji}`}>{emoji}</button>
+                  ))}
+                </div>
                 {msg.is_outgoing && <span className="text-[9px] text-slate-500 pr-1">Status: {msg.status}</span>}
               </div>
             ))}

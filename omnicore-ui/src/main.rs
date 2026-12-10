@@ -38,6 +38,15 @@ pub mod state {
         pub timestamp: String,
         pub is_outgoing: bool,
         pub status: String,
+        /// Emoji reactions ({emoji, author}) — parity-tier feature shared by
+        /// every reference messenger. Empty for messages nobody reacted to.
+        pub reactions: Vec<ReactionItem>,
+    }
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct ReactionItem {
+        pub emoji: String,
+        pub author: String,
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -329,6 +338,7 @@ pub mod state {
                         timestamp: "10:42 AM".to_string(),
                         is_outgoing: false,
                         status: "delivered".to_string(),
+                        reactions: vec![],
                     },
                     MessageItem {
                         id: "msg_2".to_string(),
@@ -339,6 +349,7 @@ pub mod state {
                         timestamp: "10:43 AM".to_string(),
                         is_outgoing: true,
                         status: "delivered".to_string(),
+                        reactions: vec![],
                     },
                     MessageItem {
                         id: "msg_3".to_string(),
@@ -349,6 +360,7 @@ pub mod state {
                         timestamp: "10:45 AM".to_string(),
                         is_outgoing: false,
                         status: "delivered".to_string(),
+                        reactions: vec![],
                     },
                 ]),
                 bridges: Mutex::new(vec![
@@ -565,6 +577,11 @@ fn init_database_at(state: &AppState, path: &std::path::Path, key: &str) -> Resu
                         timestamp: format_epoch_utc(m.timestamp),
                         is_outgoing: m.is_outgoing,
                         status: m.state.as_str().to_string(),
+                        reactions: m
+                            .reactions
+                            .into_iter()
+                            .map(|r| ReactionItem { emoji: r.emoji, author: r.author })
+                            .collect(),
                     });
                 }
             }
@@ -657,6 +674,7 @@ async fn retry_outbox_inner(state: &AppState) -> usize {
                                 timestamp: "Just now".to_string(),
                                 is_outgoing: true,
                                 status: delivery.clone(),
+                                reactions: vec![],
                             });
                         }
                         persist_outgoing(state, &recipient, &used, &content, &delivery);
@@ -805,7 +823,7 @@ fn attach_file_inner(state: &AppState, recipient_name: &str, file_name: &str, mi
         messages.push(MessageItem {
             id: next_id, sender: "You".to_string(), recipient: recipient_name.to_string(),
             content: label, protocol: contact.primary_protocol.clone(), timestamp: "Now".to_string(),
-            is_outgoing: true, status: "dispatched".to_string(),
+            is_outgoing: true, status: "dispatched".to_string(), reactions: vec![],
         });
     }
     push_activity(state, "ATTACHMENT_RECORDED", format!("Attachment {} ({} bytes) recorded for {}", file_name, data.len(), recipient_name));
@@ -1089,6 +1107,50 @@ fn get_messages(state: State<'_, AppState>) -> Vec<MessageItem> {
     state.messages.lock().unwrap().clone()
 }
 
+/// Toggles an emoji reaction on a message (parity tier — every reference
+/// messenger has reactions). Persisted for `db_*` messages via the engine's
+/// SQLCipher store so reactions survive restarts; demo messages (`msg_*`)
+/// keep their reactions session-only, same as their content. Second call
+/// with the same emoji removes the reaction.
+#[tauri::command]
+fn react_to_message(state: State<'_, AppState>, message_id: String, emoji: String) -> Result<Vec<ReactionItem>, String> {
+    let emoji = emoji.trim().to_string();
+    if emoji.is_empty() {
+        return Err("Reaction emoji must not be empty".to_string());
+    }
+    let author = "local_user".to_string();
+
+    // Persisted messages: toggle in the engine store first (single source of
+    // truth), then mirror the resulting list into the in-memory UI state.
+    if let Some(db_id) = message_id.strip_prefix("db_").and_then(|s| s.parse::<i64>().ok()) {
+        let reactions = {
+            let db_guard = state.db.lock().unwrap_or_else(|e| e.into_inner());
+            let db = db_guard.as_ref().ok_or("Database not open")?;
+            db.toggle_reaction(db_id, &emoji, &author).map_err(|e| e.to_string())?;
+            db.get_reactions(db_id).map_err(|e| e.to_string())?
+        };
+        let items: Vec<ReactionItem> = reactions
+            .into_iter()
+            .map(|r| ReactionItem { emoji: r.emoji, author: r.author })
+            .collect();
+        let mut msgs = state.messages.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(m) = msgs.iter_mut().find(|m| m.id == message_id) {
+            m.reactions = items.clone();
+        }
+        return Ok(items);
+    }
+
+    // Demo messages: toggle in session memory only.
+    let mut msgs = state.messages.lock().unwrap_or_else(|e| e.into_inner());
+    let m = msgs.iter_mut().find(|m| m.id == message_id).ok_or_else(|| format!("Unknown message '{message_id}'"))?;
+    if let Some(pos) = m.reactions.iter().position(|r| r.emoji == emoji && r.author == author) {
+        m.reactions.remove(pos);
+    } else {
+        m.reactions.push(ReactionItem { emoji, author });
+    }
+    Ok(m.reactions.clone())
+}
+
 /// Builds a BridgeRegistry with all 8 engine bridges and initializes the
 /// candidate bridges. Production bridges are honest transports: as of
 /// v1.20.2 none of them has a live network implementation, so
@@ -1233,6 +1295,7 @@ async fn send_message(
             timestamp: "Just now".to_string(),
             is_outgoing: true,
             status,
+            reactions: vec![],
         };
         messages.push(item.clone());
         item
@@ -2331,6 +2394,7 @@ fn main() {
             get_contacts,
             add_contact,
             get_messages,
+            react_to_message,
             send_message,
             attach_file,
             get_attachments,
@@ -2415,6 +2479,7 @@ mod tests {
                 timestamp: "Now".to_string(),
                 is_outgoing: true,
                 status: "dispatched".to_string(),
+                reactions: vec![],
             });
             Ok(())
         };

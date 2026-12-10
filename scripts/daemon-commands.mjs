@@ -33,6 +33,11 @@ const cases = [
   { name: 'CreatePaymentRequest (invalid asset -> honest error)', send: '{"type":"CreatePaymentRequest","payload":{"asset":"nonexistent-asset","amount_base":1}}' },
   { name: 'SendMessage (missing fields -> honest error)', send: '{"type":"SendMessage","payload":{}}' },
   { name: 'SyncFederation (missing peers -> honest error)', send: '{"type":"SyncFederation","payload":{}}' },
+  // ReactToMessage probes hit only the error branches (empty emoji -> 400,
+  // missing fields -> serde error) — a real toggle would mutate the shared
+  // ledger; covered by the engine unit test instead.
+  { name: 'ReactToMessage (empty emoji -> honest 400)', send: '{"type":"ReactToMessage","payload":{"message_id":1,"emoji":"","author":"smoke"}}' },
+  { name: 'ReactToMessage (missing fields -> honest error)', send: '{"type":"ReactToMessage","payload":{}}' },
 
   // ---- correlated envelope (v1.20.17): the request `id` is echoed on the
   // response frame so pipelined clients can match replies to requests. ----

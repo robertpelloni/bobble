@@ -99,6 +99,19 @@ pub struct ConversationMessage {
     pub state: DeliveryState,
     pub timestamp: i64,
     pub is_outgoing: bool,
+    /// Emoji reactions attached to this message (one entry per reactor).
+    /// `serde(default)` keeps pre-reaction serialized snapshots parseable.
+    #[serde(default)]
+    pub reactions: Vec<MessageReaction>,
+}
+
+/// A single emoji reaction on a message — the parity-tier feature every
+/// reference messenger ships (WhatsApp/Signal/Discord/Slack/iMessage/Messenger).
+/// `author` is the reactor's unified id ("local_user" for this device).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MessageReaction {
+    pub emoji: String,
+    pub author: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
