@@ -2,6 +2,22 @@
 
 Summarize everything learned during the session that was not obvious at the start. Document the entire session history, findings, structural shifts, and system memories.
 
+## Session 2026-12-09 (v1.20.22) — [pi coding agent in C:\Users\hyper\workspace\bobble] — Ratchet toy KDF + synthetic pre-keys retired (task #28)
+
+**Shipped: the reality-audit ledger is now EMPTY — every known theater stand-in has been replaced with real cryptography.** `RatchetSession` chain stepping is real HMAC-SHA256 (msg_key = HMAC(chain, "msg"||counter), chain' = HMAC(chain, "next")) with HKDF-SHA256 domain-separated send/recv chain derivation from the handshake secret; the old wrapping_mul(31) byte mixer was invertible, so it gave no forward secrecy at all. `PreKeyBundle::generate_ephemeral_bundle` now takes the publisher's real `IdentityKeypair`, generates 32-byte getrandom one-time pre-keys (fail-closed), and Ed25519-signs the signed pre-key so peers can verify offline; `verify_signature()` is fail-closed and a swap-the-key test proves the binding. Desktop signs bundles with the persisted local identity key.
+
+**Ledger retirements (theater removed, not re-allowed):** `ratchet-synthetic-prekeys`, `ratchet-toy-kdf`. The old patterns remain hard failures in reality-audit.mjs — if they reappear, the build fails. First green run with 0 documented AND 0 undocumented theater.
+
+**Findings:**
+1. hmac/hkdf 0.12 line pairs with the engine's sha2 0.10 (0.13 pulls digest 0.11/sha2 0.11 — a second hash stack in the tree for no benefit). Both were already in Cargo.lock as transitive deps.
+2. `hex` was a transitive dep only — ratchet.rs now needs it directly (hex::encode for key material), so it became an explicit engine dependency.
+3. The edit tool hit content-drift twice on reality-audit.mjs (escaped-quote regex `format!("` in oldText); a small Python line-splice (asserting the boundary lines first) is the reliable path when exact-match edits keep failing on regex literals.
+4. node --test exit-1 with all-pass output = a grep in the pipeline failing (no match), not a test failure. Check the tail output before chasing ghosts.
+
+**Verification:** engine 165/165 (new: bundle-signature-binds-identity-key), UI 24/24, mobile 17/17 + tsc clean, wire-contract conformance green (10 requests), reality-audit green with an empty ledger.
+
+**Standing state:** bobble main (v1.20.22). No known theater remains in the tree. Blocked inputs unchanged: Matrix/signald/Discord creds (M8 live bridge), staged mainnet wallet-rpc, GitHub Actions billing (CI), muse.ai re-login.
+
 ## Session 2026-12-09 (v1.20.21) — [pi coding agent in C:\Users\hyper\workspace\bobble] — Real Ed25519 for federation events + router receipts (task #27)
 
 **Shipped: the "privkey_sim" signing theater is gone.** `ChannelEvent` and `FederatedChannelBridgeHandover` previously "signed" by FNV-1a-hashing the digest with a shared secret string — a forger who saw or guessed the string could mint events and bridge handovers. Both now sign the canonical payload with real Ed25519 (`IdentityKeypair`, RFC 8032), the canonical payload includes the signer public key (no key swaps), `verify_signature()` is fail-closed against the embedded key, and `verify_signature_for(expected)` is pinned verification — cross-key forgery and key-claim impersonation both fail in new tests.

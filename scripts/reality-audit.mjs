@@ -41,20 +41,15 @@ const ROOT = new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '
 // would retire it. Anything matching a pattern NOT listed here is a failure.
 // ---------------------------------------------------------------------------
 const KNOWN_THEATER = [
-  {
-    id: 'ratchet-synthetic-prekeys',
-    pattern: /format!\("(id_key|opk|spk|sig_spk)_/,
-    why: 'Pre-key bundles and X3DH-style handshakes are simulated: keys and "signatures" are deterministic strings, not curve material.',
-    allowed: 'The ratchet module is a structural stand-in for the future real-signal-protocol integration; it has tests and honest module docs.',
-    retire: 'Replace with real X25519/XEdDSA key material (v2 crypto milestone) or delete the module.',
-  },
-  {
-    id: 'ratchet-toy-kdf',
-    pattern: /wrapping_mul\(31\)/,
-    why: 'The message/chain key derivation in ratchet.rs is a toy byte mixer, not HKDF/SHA-512.',
-    allowed: 'Same stand-in status as above; the module never claims to produce security, only deterministic state transitions.',
-    retire: 'Real Double Ratchet KDF (HKDF-SHA256 per the Signal spec) when the crypto milestone lands.',
-  },
+  // RETIRED 2026-12-09 (v1.20.22): ratchet-synthetic-prekeys - deterministic
+  // string keys (format!("id_key_..."/"opk_..."/"spk_..."/"sig_spk_...")) were
+  // replaced by real 32-byte getrandom key material with an Ed25519-signed
+  // pre-key and fail-closed verify_signature(), signed by the local identity
+  // key. Theater removed, not re-allowed - the old pattern stays a hard fail.
+  // RETIRED 2026-12-09 (v1.20.22): ratchet-toy-kdf - the wrapping_mul(31)/
+  // wrapping_add(0x3c) byte mixer was replaced by real HMAC-SHA256 one-way
+  // chain stepping (msg_key = HMAC(chain, label), chain' = HMAC(chain, next))
+  // with HKDF-SHA256 root derivation. Theater removed, not re-allowed.
   // RETIRED 2026-12-09 (v1.20.20): mobile-placeholder-fingerprint — the
   // hardcoded demo fingerprint / .onion in mobile SettingsScreen was replaced
   // by a real GetIdentity daemon RPC (Ed25519 card, honest "not connected")

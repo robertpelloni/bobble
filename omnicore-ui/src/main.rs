@@ -1577,11 +1577,15 @@ fn import_identity_card(state: State<'_, AppState>, payload: String) -> Result<I
 
 /// Generates a fresh ephemeral pre-key bundle for the local identity so
 /// peers can start forward-secret sessions while this device is offline.
+/// The bundle is signed with the real local Ed25519 identity key (same key as
+/// the identity-card fingerprint), so peers can verify the signed pre-key
+/// offline against a key they already trust.
 fn generate_prekey_bundle_inner(state: &AppState, count: usize) -> Result<PrekeyBundleInfo, String> {
     if count == 0 || count > 100 {
         return Err("Pre-key count must be between 1 and 100".to_string());
     }
-    let bundle = omnicore_engine::ratchet::PreKeyBundle::generate_ephemeral_bundle("local_user", count);
+    let signer = local_identity_keypair(state);
+    let bundle = omnicore_engine::ratchet::PreKeyBundle::generate_ephemeral_bundle(&signer, count);
     let info = PrekeyBundleInfo {
         identity_key: bundle.identity_key.clone(),
         signed_prekey: bundle.signed_prekey.clone(),
