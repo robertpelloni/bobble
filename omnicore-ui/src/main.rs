@@ -1159,7 +1159,13 @@ async fn execute_routing_profile(
         "confirmed_receipt" => {
             let nonce = format!("nonce-{}-{}", recipient, now);
             let mut tracker = state.receipt_tracker.lock().await;
-            router.route_with_confirmed_receipt(&payload, &nonce, primary, &fallbacks, &mut tracker, |proto, n, recip, ts| Some(DeliveryReceipt::generate(n, recip, proto, ts)), now).await.map(|(p, s, _receipt)| (p, s))
+            // The receipt generator stands in for the remote peer's ack. It is
+            // signed with the real local Ed25519 identity key so the receipt is
+            // tamper-evident; in production the signature carries the remote
+            // recipient's key and callers verify it pinned to their identity
+            // card fingerprint (DeliveryReceipt::verify_signature_for).
+            let receipt_signer = local_identity_keypair(state);
+            router.route_with_confirmed_receipt(&payload, &nonce, primary, &fallbacks, &mut tracker, move |proto, n, recip, ts| Some(DeliveryReceipt::generate(&receipt_signer, n, recip, proto, ts)), now).await.map(|(p, s, _receipt)| (p, s))
         }
         "exact_once" => {
             let mut ledger = state.dedup_ledger.lock().await;

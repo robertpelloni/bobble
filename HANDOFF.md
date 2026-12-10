@@ -2,6 +2,25 @@
 
 Summarize everything learned during the session that was not obvious at the start. Document the entire session history, findings, structural shifts, and system memories.
 
+## Session 2026-12-09 (v1.20.21) — [pi coding agent in C:\Users\hyper\workspace\bobble] — Real Ed25519 for federation events + router receipts (task #27)
+
+**Shipped: the "privkey_sim" signing theater is gone.** `ChannelEvent` and `FederatedChannelBridgeHandover` previously "signed" by FNV-1a-hashing the digest with a shared secret string — a forger who saw or guessed the string could mint events and bridge handovers. Both now sign the canonical payload with real Ed25519 (`IdentityKeypair`, RFC 8032), the canonical payload includes the signer public key (no key swaps), `verify_signature()` is fail-closed against the embedded key, and `verify_signature_for(expected)` is pinned verification — cross-key forgery and key-claim impersonation both fail in new tests.
+
+**`FederationManager::handover_channel_bridge` now verifies against the expected signer's public key** (parameter was `privkey_sim`). Desktop `perform_handover` signs with the persisted `local_identity_keypair` — same key as the identity-card fingerprint — retiring the hardcoded `omnicore-local-handover-key-sim` constant and the "(signed, simulated key)" activity label.
+
+**`DeliveryReceipt` signs all its fields** (nonce + recipient + protocol + timestamp; the old unkeyed hash covered only nonce+protocol so any recipient's delivery could be claimed). Pinned verification via `verify_signature_for`. `confirmed_receipt` profile signs with the local identity key standing in for the remote peer ack (labeled in code).
+
+**Last two FNV-1a uses retired to SHA-256** (`PayloadIntegrityGuard::compute_digest` — was mislabeled "cryptographic checksum" — and the egress dedup key, where a collision could suppress a real send). No FNV-1a code remains outside removal-history doc comments.
+
+**Findings:**
+1. Content-drift on `federation.rs` edit #2 (the file had changed since last read) — re-read the exact block and rebuilt oldText from verbatim content; never resubmit a partially-applied edit batch.
+2. `DeliveryReceipt::generate` gained a signer parameter — test call sites in BOTH engine (2) and UI (1) needed updating; the UI one only surfaces under `cargo test -p omnicore-ui`.
+3. Tests now generate real keypairs via `IdentityKeypair::from_seed([N; 32])` — deterministic, no entropy dependency in tests.
+
+**Verification:** engine 164/164, UI 24/24, mobile 17/17 + tsc clean, wire-contract conformance green (10 requests), reality-audit GREEN (0 undocumented theater; ledger unchanged: ratchet synthetic prekeys + toy KDF remain the known stand-in).
+
+**Standing state:** bobble main (v1.20.21). Remaining known theater (ledgered): ratchet.rs synthetic pre-keys + toy KDF — retire with real X3DH/HKDF at the crypto milestone. Blocked inputs unchanged: Matrix/signald/Discord creds (M8 live bridge), staged mainnet wallet-rpc, GitHub Actions billing (CI), muse.ai re-login.
+
 ## Session 2026-12-09 (v1.20.20) — [pi coding agent in C:\Users\hyper\workspace\bobble] — Real Ed25519 identity cards + daemon GetIdentity RPC
 
 **Shipped: replaced the identity card's unkeyed toy-hash "signature" (anyone who saw a card could forge one — the UI claimed "the signature is verified") with real Ed25519 (RFC 8032, ed25519-dalek).** The fingerprint IS the real public key now. New `IdentityKeypair` (from_seed / generate via getrandom, fail-closed) + `sign_message`/`sign_challenge`; `verify_signature`/`verify_peer_handshake` verify against the embedded key (hex-parse errors fail closed). New test proves the old forgery attack dies: a signature made with a different seed never verifies against the claimed key.

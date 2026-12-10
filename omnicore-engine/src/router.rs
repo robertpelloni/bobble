@@ -628,19 +628,11 @@ impl EgressDeduplicationLedger {
 
     /// Checks if a payload digest for a recipient has already been transmitted within the window.
     /// If fresh, records it with an expiration timestamp and returns true.
+    /// The digest is SHA-256 — a collision-resistant identifier, not a
+    /// non-cryptographic hash — so an attacker cannot craft a distinct payload
+    /// that suppresses a real send by colliding with its dedup key.
     pub fn check_and_record_transmission(&mut self, recipient: &str, content: &str, now_sec: u64) -> bool {
-        let mut sum: u64 = 0xcbf29ce484222325;
-        for &b in recipient.as_bytes() {
-            sum ^= b as u64;
-            sum = sum.wrapping_mul(0x100000001b3);
-        }
-        sum ^= b':' as u64;
-        sum = sum.wrapping_mul(0x100000001b3);
-        for &b in content.as_bytes() {
-            sum ^= b as u64;
-            sum = sum.wrapping_mul(0x100000001b3);
-        }
-        let digest = format!("{:016x}", sum);
+        let digest = crate::backup::sha256_hex(format!("{}:{}", recipient, content).as_bytes());
 
         if let Some(&expires_at) = self.transmitted_digests.get(&digest) {
             if expires_at > now_sec {
@@ -705,20 +697,11 @@ impl RouteAnomalyFilter {
 pub struct PayloadIntegrityGuard;
 
 impl PayloadIntegrityGuard {
-    /// Computes a deterministic 64-bit FNV-1a cryptographic checksum of a message payload's content and recipient.
+    /// Computes a SHA-256 digest of a message payload's content and recipient.
+    /// (The pre-v1.20.21 "checksum" was FNV-1a — collision-prone and not
+    /// cryptographic, despite the old doc claim.)
     pub fn compute_digest(payload: &MessagePayload) -> String {
-        let mut sum: u64 = 0xcbf29ce484222325;
-        for &b in payload.recipient_id.as_bytes() {
-            sum ^= b as u64;
-            sum = sum.wrapping_mul(0x100000001b3);
-        }
-        sum ^= b':' as u64;
-        sum = sum.wrapping_mul(0x100000001b3);
-        for &b in payload.content.as_bytes() {
-            sum ^= b as u64;
-            sum = sum.wrapping_mul(0x100000001b3);
-        }
-        format!("{:016x}", sum)
+        crate::backup::sha256_hex(format!("{}:{}", payload.recipient_id, payload.content).as_bytes())
     }
 
     /// Verifies that the payload matches an expected digest string.
