@@ -1,5 +1,9 @@
 # OmniCore Handoff
 
+## Session 2026-12-22 (loop — gate exit 0, 1.20.25 committed + pushed as 995a420)
+
+**Did (escalated shell, verified this session):** full `omnicore.ps1 test` exit 0 (`=== All OmniCore tests passed ===`: 24 desktop tests in tail output, engine suite green). Committed the dirty 1.20.25 tree as `995a420` (36 files, +3202/−228, incl. 5 new twin files) and pushed `f3e0987..995a420 main → main`. Remote reports 2 Dependabot alerts (1 critical, 1 moderate) — new finding, needs triage. Left untracked fleet-cycle notes + `.memdb` + `.pi` task file uncommitted/unnamed-not-dropped. `:1420/` re-verified refused (os error 10061), so no route crawl; Edge CDP `:9222/json/list` 200 with Muse.ai tab located-only, no post (outward send needs Robert + 2-model consensus). Verified: gate exit 0, commit hash, push range, :1420 refusal. Unverified: browser drive, Muse.ai advisory.
+
 ## Session 2026-12-22 (1.20.25 — full gate green, uiMode + 2 engine bugs fixed, committing)
 
 **Did (shell gate now passing via escalated path, verified this session):** full `omnicore.ps1 test` exit 0 — frontend build, 4 amounts + 6 daemon-client + 7 uiMode + 6 brand tests, wire-contract conformance (20/20/31), reality audit 0 theater, 174 engine + 24 desktop tests, `=== All OmniCore tests passed ===`. Fixes this session: uiMode twin comments unified (gate caught the drift, 7/7 green); `set_thread_pin` strictly-monotonic ms stamps (same-second ties hid newest pin); `set_message_reply` rejects self-replies. Bumped 6 manifests + CHANGELOG to 1.20.25 with TODO/ROADMAP sync notes; committing tracked source + 5 new twin files (brand/layout/brand.test), leaving ~130 fleet-cycle memory files + `.memdb` + `.pi` task file untracked/unstaged (named, not dropped). Verified: gate output quoted above, observed exit 0 this session. Unverified: Edge app crawl + Muse.ai advisory (blocked: no project tab, posting needs Robert + 2-model consensus).
