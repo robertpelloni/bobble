@@ -1,5 +1,5 @@
 {
-  "nextId": 27,
+  "nextId": 32,
   "tasks": [
     {
       "id": "1",
@@ -302,13 +302,73 @@
       "id": "26",
       "subject": "Real Ed25519 identity-card signatures + daemon GetIdentity RPC (retire toy-hash theater)",
       "description": "identity.rs signs cards with md5_digest_approx (a public-field hash, no secret) — anyone can forge a \"verified\" card. Replace with real Ed25519 (ed25519-dalek already in deps for bobcoin signing): real keypair, sign payload, verify against embedded public key, real challenge-response for verify_peer_handshake. Desktop must persist the keypair in key_store so the fingerprint is stable (retires mobile-placeholder-fingerprint theater). Wire a GetIdentity daemon RPC so mobile SettingsScreen shows real fingerprint or honest \"not connected\". Update wire-contract MANUAL + daemon-commands, reality-audit ledger, tests.",
-      "status": "in_progress",
+      "status": "completed",
       "activeForm": "Implementing real Ed25519 identity signatures",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1796849594614,
-      "updatedAt": 1796849801224
+      "updatedAt": 1796855463264
+    },
+    {
+      "id": "27",
+      "subject": "Real Ed25519 for router receipts + federation event signing (retire FNV theater)",
+      "description": "Replace the remaining simulated crypto in omnicore-engine with real Ed25519: (1) router.rs DeliveryReceipt signs with a toy FNV-1a hash of nonce+protocol (no key at all — anyone can forge a \"verified\" receipt); (2) federation.rs FederationEvent/peer handshake sign via `privkey_sim` string + FNV-1a digest (the \"private key\" is a shared string in the payload, so verify_signature is trivially forgeable). Use ed25519-dalek via the existing IdentityKeypair/identity.rs primitives. Keep signatures hex-encoded on the wire. Update reality-audit ledger (retire entries if any reference these), tests must prove cross-key forgery fails, run full gates, wire-contract unchanged unless the shapes change, version bump + CHANGELOG + HANDOFF + push.",
+      "status": "completed",
+      "activeForm": "Retiring router/federation FNV signature theater",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796855900755,
+      "updatedAt": 1796861745476
+    },
+    {
+      "id": "28",
+      "subject": "Retire ratchet theater: real HKDF chain keys + real pre-key material",
+      "description": "Replace ratchet.rs toy KDF (wrapping_mul(31)/wrapping_add(0x3c)) with RFC 2104 HMAC-SHA256 chain stepping, and replace synthetic pre-key strings (id_key_/spk_/opk_) with real getrandom key material + Ed25519-signed pre-key. Update main.rs call sites, retire reality-audit ledger entries ratchet-synthetic-prekeys + ratchet-toy-kdf, full gate suite, version bump, push.",
+      "status": "completed",
+      "activeForm": "Retiring ratchet toy-KDF and synthetic pre-keys",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796861874169,
+      "updatedAt": 1796863465772
+    },
+    {
+      "id": "29",
+      "subject": "Verify multi-bridge mesh relay hedged broadcast across 5 platforms",
+      "description": "TODO.md:100 flags that multi-bridge mesh relay hedged broadcast across 5 platforms was never verified. Add engine tests: (1) mesh relay adapter deep cascade across 5 registered bridges (4 fail, 5th delivers), (2) hedged racing across 5 platforms. Run gates, update TODO.md honestly (mock transports, not live platforms), version bump, push.",
+      "status": "completed",
+      "activeForm": "Verifying 5-platform mesh relay hedged broadcast",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796863805998,
+      "updatedAt": 1796865021314
+    },
+    {
+      "id": "30",
+      "subject": "Message reactions: engine + daemon RPC + web/mobile UI (parity gap)",
+      "description": "Close the \"Reactions — Planned (TODO)\" parity gap from docs/ai/design/ui-parity.md (universal across all 7 competitors). Engine: reaction storage on ConversationMessage + db persistence; daemon RPC variant (wire contract 3-way: server.rs + MANUAL.md + daemon-commands.mjs); web UI reaction affordance on message rows; mobile twin if modeled there. Tests + full gates + version bump + push.",
+      "status": "completed",
+      "activeForm": "Implementing message reactions (parity gap)",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796865100592,
+      "updatedAt": 1796867586527
+    },
+    {
+      "id": "31",
+      "subject": "Typing indicators: engine RPC + desktop/mobile display (parity gap)",
+      "description": "Typing indicators (parity tier, universal). Engine: SendTyping daemon RPC + ephemeral typing state (3s TTL, honest: never persisted) + broadcast to subscribed sessions. Desktop: send_typing Tauri command + typing bubble display fed by daemon state. Mobile: send on input + display from events. Wire contract 3-way (server.rs + MANUAL.md + daemon-commands.mjs). Tests + gates + version bump + push.",
+      "status": "in_progress",
+      "activeForm": "Implementing typing indicators (parity gap)",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1796867695656,
+      "updatedAt": 1796868089267
     }
   ]
 }
