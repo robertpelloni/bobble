@@ -379,7 +379,7 @@ export default function App() {
     if (!inputText.trim()) return;
     if (isTauri) {
       invoke('send_message', { recipient: selectedContact.name, content: inputText, protocol: primaryProtocol, fallbackProtocol })
-        .then((r) => { setMessages((p) => [...p, r as MessageItem]); setInputText(''); invoke('send_typing', { conversationId: selectedContact.unified_id, isTyping: false }).then((t) => setTypers(((t as string[]) ?? []).filter((x) => x !== 'local_user'))).catch(() => {}); invoke('get_activity_log').then((a) => setActivity(a as ActivityEvent[])).catch(console.error); invoke('get_reputations').then((x) => setReputations(x as PeerTrustInfo[])).catch(console.error); })
+        .then((r) => { setMessages((p) => [...p, r as MessageItem]); setInputText(''); invoke('send_typing', { conversationId: selectedContact.unified_id, isTyping: false }).then((t) => setTypers(((t as string[]) ?? []).filter((x) => x !== 'local_user'))).catch(() => {}); invoke('get_activity_log').then((a) => setActivity(a as ActivityEvent[])).catch(console.error); invoke('get_reputations').then((x) => setReputations(x as PeerTrustInfo[])).catch(console.error); invoke('get_network_status').then((r) => setNetwork(r as NetworkStatus)).catch(console.error); })
         .catch((err) => setNotice(`Send failed: ${err}`));
     } else {
       setMessages((p) => [...p, { id: `msg_${Date.now()}`, sender: 'You', recipient: selectedContact.name, content: inputText, protocol: `${primaryProtocol} (fallback: ${fallbackProtocol})`, timestamp: 'Just now', is_outgoing: true, status: 'dispatched', reactions: [] }]);
@@ -390,7 +390,7 @@ export default function App() {
 
   const handleToggleBridge = (protocol: string) => {
     if (isTauri) {
-      invoke('toggle_bridge', { protocol }).then((u) => { const b = u as BridgeStatusInfo; setBridges((p) => p.map((x) => (x.protocol === b.protocol ? b : x))); }).catch(console.error);
+      invoke('toggle_bridge', { protocol }).then((u) => { const b = u as BridgeStatusInfo; setBridges((p) => p.map((x) => (x.protocol === b.protocol ? b : x))); invoke('get_activity_log').then((a) => setActivity(a as ActivityEvent[])).catch(console.error); }).catch((e) => setNotice(`Bridge toggle failed: ${e}`));
     } else {
       setBridges((p) => p.map((b) => (b.protocol === protocol ? { ...b, connected: !b.connected, status: !b.connected ? 'Connected' : 'Disconnected' } : b)));
       logLocal('BRIDGE_TOGGLE', `${protocol} bridge toggled`);

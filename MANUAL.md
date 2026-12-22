@@ -1,4 +1,4 @@
-# OmniCore User Manual (v1.20.27)
+# OmniCore User Manual (v1.20.28)
 
 One page. Everything is on it — there are no other dashboard pages to find.
 
