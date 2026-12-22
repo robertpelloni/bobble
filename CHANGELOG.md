@@ -2,6 +2,8 @@
 
 Document every adjustment. Track a single, global version string/date/build number sourced from a single text file (like VERSION.md) rather than hardcoding it into application logic.
 
+- 1.20.27:
+  - **Bridge toggles probe the real transport.** `toggle_bridge` no longer flips a local bool: enabling runs the engine bridge's `initialize()`, disabling runs `disconnect()`, and the deck reports the outcome. Skeleton transports fail honestly, so enabling a bridge with no live transport reports `Offline` with the real reason instead of a fake `Connected`. Outcomes land in the Activity ledger (`BRIDGE_TOGGLE` / `BRIDGE_PROBE_FAILED`) and the choice persists across restarts. New test pins all paths: unknown protocol rejected, missing router errors honestly, skeleton enable reports `Offline`, mock disable reports `Disconnected`. MANUAL bridge row updated.
 - 1.20.26:
   - **Typing indicators shipped (parity tier).** Real peer-typing presence with no timers and no simulation: engine `SendTyping`/`GetTyping` daemon RPCs (3s TTL in-memory markers, sender-echoed delivery count, fail-closed parsing, TTL-expiry + record/list/clear tests), desktop `send_typing`/`get_typing` Tauri commands, web thread typing bubble + mobile conversation bubble (both poll `get_typing`, filter self, render nothing when empty, offline/preview stays empty), MANUAL wire-contract rows + 4 smoke cases in `daemon-commands.mjs`. Markers die on their own — a vanished peer never leaves a stuck bubble. Renders only on real typing events; with no live peer source yet, production animation waits on the first live bridge (Milestone 8).
 - 1.20.25:

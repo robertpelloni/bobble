@@ -1540,25 +1540,63 @@ fn get_bridges(state: State<'_, AppState>) -> Vec<BridgeStatusInfo> {
 }
 
 #[tauri::command]
-fn toggle_bridge(state: State<'_, AppState>, protocol: String) -> Result<BridgeStatusInfo, String> {
-    let mut bridges = state.bridges.lock().unwrap();
-    for bridge in bridges.iter_mut() {
-        if bridge.protocol.eq_ignore_ascii_case(&protocol) {
-            bridge.connected = !bridge.connected;
-            bridge.status = if bridge.connected {
-                "Connected".to_string()
-            } else {
-                "Disconnected".to_string()
-            };
-            let updated = bridge.clone();
-            let key = format!("bridge_connected:{}", updated.protocol);
-            let value = if updated.connected { "1" } else { "0" };
-            drop(bridges);
-            persist_setting(&state, &key, value);
-            return Ok(updated);
+async fn toggle_bridge(state: State<'_, AppState>, protocol: String) -> Result<BridgeStatusInfo, String> {
+    toggle_bridge_inner(&state, &protocol).await
+}
+
+/// Real bridge probe: enabling runs the engine bridge's `initialize()`,
+/// disabling runs `disconnect()`. Skeleton transports fail honestly, so
+/// the deck reports the true transport state instead of a flipped bool.
+async fn toggle_bridge_inner(state: &AppState, protocol: &str) -> Result<BridgeStatusInfo, String> {
+    let kind = omnicore_engine::models::ProtocolKind::from_str_name(protocol)
+        .ok_or_else(|| format!("Unknown protocol '{}'", protocol))?;
+    let turning_on = {
+        let bridges = state.bridges.lock().unwrap();
+        bridges
+            .iter()
+            .find(|b| b.protocol.eq_ignore_ascii_case(protocol))
+            .map(|b| !b.connected)
+            .ok_or_else(|| format!("Bridge for protocol '{}' not found", protocol))?
+    };
+    let outcome: Result<(), String> = {
+        let router_guard = state.router.read().await;
+        let router = router_guard
+            .as_ref()
+            .ok_or_else(|| "Message router is not initialized yet".to_string())?;
+        let registry = router.registry();
+        let bridge_ref = registry
+            .read()
+            .await
+            .get(kind)
+            .ok_or_else(|| format!("No engine bridge registered for '{}'", protocol))?;
+        let mut bridge = bridge_ref.write().await;
+        if turning_on {
+            bridge.initialize().await.map_err(|e| e.to_string())
+        } else {
+            bridge.disconnect().await.map_err(|e| e.to_string())
         }
+    };
+    let (status, connected) = match (&outcome, turning_on) {
+        (Ok(_), true) => ("Connected".to_string(), true),
+        (Ok(_), false) => ("Disconnected".to_string(), false),
+        (Err(e), _) => (format!("Offline — {}", e), false),
+    };
+    let updated = {
+        let mut bridges = state.bridges.lock().unwrap();
+        let b = bridges
+            .iter_mut()
+            .find(|b| b.protocol.eq_ignore_ascii_case(protocol))
+            .ok_or_else(|| format!("Bridge for protocol '{}' not found", protocol))?;
+        b.connected = connected;
+        b.status = status;
+        b.clone()
+    };
+    persist_setting(state, &format!("bridge_connected:{}", updated.protocol), if updated.connected { "1" } else { "0" });
+    match &outcome {
+        Ok(_) => push_activity(state, "BRIDGE_TOGGLE", format!("{} bridge {}", updated.protocol, if turning_on { "enabled — engine probe succeeded" } else { "disabled" })),
+        Err(e) => push_activity(state, "BRIDGE_PROBE_FAILED", format!("{} bridge enable failed honestly: {}", updated.protocol, e)),
     }
-    Err(format!("Bridge for protocol '{}' not found", protocol))
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -3124,20 +3162,33 @@ mod tests {
         assert!(peers.iter().all(|p| p.unified_id != "local_user"));
     }
 
-    #[test]
-    fn test_toggle_bridge_state() {
+    #[tokio::test]
+    async fn test_toggle_bridge_probes_engine() {
+        use omnicore_engine::models::ProtocolKind as P;
+        // Unknown protocols are rejected, never flipped.
         let state = AppState::default();
+        assert!(crate::toggle_bridge_inner(&state, "CarrierPigeon").await.is_err());
+        // No router yet: honest error, no state change.
+        let err = crate::toggle_bridge_inner(&state, "Signal").await.unwrap_err();
+        assert!(err.contains("not initialized"), "unexpected: {}", err);
+        assert!(!state.bridges.lock().unwrap().iter().find(|b| b.protocol == "Signal").unwrap().connected);
+        // Production router: enabling a skeleton bridge fails honestly —
+        // the deck reports Offline with the real reason, never Connected.
+        let router = crate::build_router(&state, &[P::Signal, P::Matrix, P::Discord, P::Simplex, P::Tox, P::IMessage, P::Sms, P::Nostr]).await;
+        *state.router.write().await = Some(std::sync::Arc::new(router));
+        let probed = crate::toggle_bridge_inner(&state, "Signal").await.unwrap();
+        assert!(!probed.connected);
+        assert!(probed.status.starts_with("Offline — "), "status: {}", probed.status);
+        // Disabling against a working transport reports Disconnected.
+        let mock = build_mock_router(&[P::Signal]).await;
+        *state.router.write().await = Some(std::sync::Arc::new(mock));
         {
             let mut bridges = state.bridges.lock().unwrap();
-            let b = bridges.iter_mut().find(|b| b.protocol == "Simplex").unwrap();
-            assert!(!b.connected);
-            b.connected = true;
-            b.status = "Connected".to_string();
+            bridges.iter_mut().find(|b| b.protocol == "Signal").unwrap().connected = true;
         }
-        let bridges = state.bridges.lock().unwrap();
-        let b = bridges.iter().find(|b| b.protocol == "Simplex").unwrap();
-        assert!(b.connected);
-        assert_eq!(b.status, "Connected");
+        let off = crate::toggle_bridge_inner(&state, "Signal").await.unwrap();
+        assert!(!off.connected);
+        assert_eq!(off.status, "Disconnected");
     }
 
     // Payments: integer-only amount parsing. Money never touches f64 —
