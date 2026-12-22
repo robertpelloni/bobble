@@ -2,6 +2,8 @@
 
 Document every adjustment. Track a single, global version string/date/build number sourced from a single text file (like VERSION.md) rather than hardcoding it into application logic.
 
+- 1.20.26:
+  - **Typing indicators shipped (parity tier).** Real peer-typing presence with no timers and no simulation: engine `SendTyping`/`GetTyping` daemon RPCs (3s TTL in-memory markers, sender-echoed delivery count, fail-closed parsing, TTL-expiry + record/list/clear tests), desktop `send_typing`/`get_typing` Tauri commands, web thread typing bubble + mobile conversation bubble (both poll `get_typing`, filter self, render nothing when empty, offline/preview stays empty), MANUAL wire-contract rows + 4 smoke cases in `daemon-commands.mjs`. Markers die on their own — a vanished peer never leaves a stuck bubble. Renders only on real typing events; with no live peer source yet, production animation waits on the first live bridge (Milestone 8).
 - 1.20.25:
   - **Full gate green on the Tier-1 parity pile + two real engine bugs fixed.** The 2026-12-21 unverified pile (threads, pins, TTLs, stories, layout variants, brand plumbing, honesty defaults) now passes the whole gate: frontend build, 4 mobile amount tests, 6 daemon-client tests, 7 uiMode tests, 6 brand tests, wire-contract conformance (20 requests / 20 MANUAL rows / 31 smoke cases), reality audit (0 theater), 174 engine tests, 24 desktop tests.
   - **uiMode twin drift fixed (the gate caught it):** web + mobile `uiMode.ts` mirror comments each named the other path, so byte-identity could never hold. Both now share one path-agnostic wording (same discipline as `brand.ts`), test green 7/7.
