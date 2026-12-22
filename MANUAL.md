@@ -1,4 +1,4 @@
-# OmniCore User Manual (v1.20.20)
+# OmniCore User Manual (v1.20.24)
 
 One page. Everything is on it — there are no other dashboard pages to find.
 
@@ -96,4 +96,13 @@ a non-string/number `id` (object, bool, array) is dropped, never reflected.
 | `CreatePaymentRequest` | `counterparty`, `asset`, `amount_base: u64`, `thread_id?`, `memo?` | No wallet interaction; row lands as `requested`. |
 | `SendMessage` | `recipient_id`, `content`, `primary_protocol`, `fallback_protocol?` | Routes through the profile dispatcher. |
 | `ReactToMessage` | `message_id: i64`, `emoji`, `author` | Toggle an emoji reaction on a stored message (parity tier — every reference messenger has reactions). Second identical call removes it. `details`: `{message_id, emoji, added, reactions: [{emoji, author}]}`. Errors `503` when no ledger is attached, `400` on an empty emoji. |
+| `SendTyping` | `conversation_id`, `author`, `is_typing: bool` | Ephemeral typing signal (parity tier). In-memory only, 3s TTL, never persisted. Broadcasts `{event_type: "typing", payload: {conversation_id, author, is_typing}}` to sessions subscribed to `conversation_id`. `details`: `{conversation_id, author, is_typing, delivered}` (`delivered` = broadcast recipient count). |
+| `GetTyping` | `conversation_id` | TTL-pruned list of who is typing now. `details`: `{conversation_id, typers: [author, ...]}`. |
+| `SetMessageReply` | `message_id: i64`, `reply_to: i64` | Link a message as a reply (parity tier threads). `400` on self-reply; `500` with the verbatim store error when the parent is missing. `details`: `{message_id, reply_to, quoted_preview}`. Errors `503` when no ledger is attached. |
+| `GetReplies` | `message_id: i64` | Direct replies to one message, oldest first. `details`: the reply rows. Errors `503` when no ledger is attached. |
+| `SetThreadPin` | `thread_id: i64`, `pinned: bool` | Pin/unpin a thread for the fast-access grid. `details`: `{thread_id, pinned, pins: [{thread_id, pinned_at}]}` in grid order (most recent first). Errors `503` when no ledger is attached. |
+| `GetPinnedThreads` | *(none — unit variant)* | Pinned threads in grid order, most recent first. `details`: `{pins: [{thread_id, pinned_at}]}`. Omit `payload` entirely (unit variant). Errors `503` when no ledger is attached. |
+| `SetThreadTtl` | `thread_id: i64`, `disappear_after_secs?: i64` | Arm (`> 0`) or clear (`≤ 0`/null) a thread's disappearing-message timer; expired rows are pruned immediately so the next history read is clean. `details`: `{thread_id, disappear_after_secs, pruned}`. Errors `503` when no ledger is attached. |
+| `CreateStory` | `author`, `content`, `mime?`, `ttl_secs?` (default 86400) | Post an ephemeral story (parity tier). `400` on empty author/content or non-positive ttl. `details`: `{id}`. Errors `503` when no ledger is attached. |
+| `GetStories` | *(none — unit variant)* | Active (unexpired) stories, newest first; expired rows are pruned on read. Omit `payload` entirely (unit variant). `details`: the story rows. Errors `503` when no ledger is attached. |
 | `SyncFederation` | `channel_id`, `since_clock: {peer: u64}` | Causal-history reconciliation. |

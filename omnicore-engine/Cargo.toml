@@ -1,6 +1,6 @@
 [package]
 name = "omnicore-engine"
-version = "1.20.24"
+version = "1.20.25"
 edition = "2021"
 
 [dependencies]
@@ -44,3 +44,4 @@ ed25519-dalek = "2"
 getrandom = "0.2"
 hex = "0.4"
 bs58 = "0.5"
+

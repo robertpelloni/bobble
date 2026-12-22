@@ -38,6 +38,29 @@ const cases = [
   // ledger; covered by the engine unit test instead.
   { name: 'ReactToMessage (empty emoji -> honest 400)', send: '{"type":"ReactToMessage","payload":{"message_id":1,"emoji":"","author":"smoke"}}' },
   { name: 'ReactToMessage (missing fields -> honest error)', send: '{"type":"ReactToMessage","payload":{}}' },
+  // Typing signals are ephemeral in-memory state (3s TTL, never persisted),
+  // so these are safe to exercise for real — the smoke sends a marker and
+  // clears it, asserting both answer Ok without touching any ledger.
+  { name: 'SendTyping (mark typing -> honest Ok)', send: '{"type":"SendTyping","payload":{"conversation_id":"smoke-room","author":"smoke","is_typing":true}}' },
+  { name: 'GetTyping (list typers)', send: '{"type":"GetTyping","payload":{"conversation_id":"smoke-room"}}' },
+  { name: 'SendTyping (clear marker -> honest Ok)', send: '{"type":"SendTyping","payload":{"conversation_id":"smoke-room","author":"smoke","is_typing":false}}' },
+  { name: 'SendTyping (missing fields -> honest error)', send: '{"type":"SendTyping","payload":{}}' },
+  // ---- Tier-3 parity RPCs (threads / pins / TTLs / stories): error-branch
+  // probes only where a valid call would mutate the shared ledger (same
+  // discipline as ReactToMessage above); pure reads run for real. ----
+  // Self-reply is rejected before any store touch (honest 400, no mutation).
+  { name: 'SetMessageReply (self-reply -> honest 400)', send: '{"type":"SetMessageReply","payload":{"message_id":1,"reply_to":1}}' },
+  { name: 'GetReplies (list thread children)', send: '{"type":"GetReplies","payload":{"message_id":1}}' },
+  // Unpin of a thread that was never pinned is a no-op Ok (net-zero: no
+  // pin row is created, none removed) — never leaves smoke residue.
+  { name: 'SetThreadPin (unpin untouched thread -> honest Ok, net-zero)', send: '{"type":"SetThreadPin","payload":{"thread_id":999999999,"pinned":false}}' },
+  // Unit variants: payload omitted entirely (sending {} is a serde error).
+  { name: 'GetPinnedThreads (list grid order)', send: '{"type":"GetPinnedThreads"}' },
+  // Missing thread_id -> serde error, no timer armed, nothing pruned.
+  { name: 'SetThreadTtl (missing fields -> honest error)', send: '{"type":"SetThreadTtl","payload":{}}' },
+  // Empty content is rejected before any row is written (honest 400).
+  { name: 'CreateStory (empty content -> honest 400)', send: '{"type":"CreateStory","payload":{"author":"smoke","content":"  ","mime":"text/plain","ttl_secs":86400}}' },
+  { name: 'GetStories (list active)', send: '{"type":"GetStories"}' },
 
   // ---- correlated envelope (v1.20.17): the request `id` is echoed on the
   // response frame so pipelined clients can match replies to requests. ----

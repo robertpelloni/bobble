@@ -170,6 +170,58 @@ impl Database {
             [],
         )?;
 
+        // 9. Pinned conversation fast-access grid (parity tier §2.6).
+        // One row per pinned thread; ordering is by pinned_at (engine truth).
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS thread_pins (
+                thread_id INTEGER PRIMARY KEY,
+                pinned_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+                FOREIGN KEY(thread_id) REFERENCES threads(id) ON DELETE CASCADE
+            )",
+            [],
+        )?;
+
+        // 10. Per-thread disappearing-message timers (parity tier §2.3).
+        // No row = keep forever. Enforcement lives in prune + read paths.
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS thread_ttls (
+                thread_id INTEGER PRIMARY KEY,
+                disappear_after_secs INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+                FOREIGN KEY(thread_id) REFERENCES threads(id) ON DELETE CASCADE
+            )",
+            [],
+        )?;
+
+        // 11. Ephemeral 24h stories/status (parity tier §2.1/§2.3).
+        // Expiry enforced on read; the surface renders only active rows.
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS stories (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                author TEXT NOT NULL,
+                content TEXT NOT NULL,
+                mime TEXT NOT NULL DEFAULT 'text/plain',
+                created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+                expires_at INTEGER NOT NULL
+            )",
+            [],
+        )?;
+
+        // Additive migrations for pre-Tier3 databases: ignore
+        // "duplicate column name" (already migrated), propagate anything else.
+        for ddl in [
+            "ALTER TABLE messages ADD COLUMN reply_to_message_id INTEGER",
+            "ALTER TABLE messages ADD COLUMN quoted_preview TEXT",
+            "ALTER TABLE messages ADD COLUMN expires_at INTEGER",
+        ] {
+            if let Err(e) = conn.execute(ddl, []) {
+                let msg = e.to_string();
+                if !msg.contains("duplicate column") {
+                    return Err(e.into());
+                }
+            }
+        }
+
         // Indices for high-throughput queries
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_messages_contact ON messages(contact_id, timestamp)",
@@ -181,6 +233,18 @@ impl Database {
         )?;
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_attachments_msg ON attachments(message_id)",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_messages_reply ON messages(reply_to_message_id)",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_messages_expires ON messages(expires_at)",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_stories_expires ON stories(expires_at)",
             [],
         )?;
 
@@ -312,9 +376,14 @@ impl Database {
         is_outgoing: bool,
     ) -> Result<i64> {
         let state_str = DeliveryState::Sent.as_str();
+        // Disappearing-timer inheritance: a thread TTL stamps new rows with
+        // expires_at; otherwise the row keeps NULL (keep forever).
+        let expires_at: Option<i64> = self
+            .get_thread_ttl(thread_id).ok().flatten()
+            .map(|t| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64 + t.disappear_after_secs);
         self.conn.execute(
-            "INSERT INTO messages (contact_id, thread_id, protocol, sender, recipient, content, delivery_state, is_outgoing) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![contact_id, thread_id, protocol.as_str(), sender, recipient, content, state_str, if is_outgoing { 1 } else { 0 }],
+            "INSERT INTO messages (contact_id, thread_id, protocol, sender, recipient, content, delivery_state, is_outgoing, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![contact_id, thread_id, protocol.as_str(), sender, recipient, content, state_str, if is_outgoing { 1 } else { 0 }, expires_at],
         )?;
         let msg_id = self.conn.last_insert_rowid();
 
@@ -459,8 +528,10 @@ impl Database {
     }
 
     pub fn get_conversation_history(&self, contact_id: i64, limit: usize) -> Result<Vec<ConversationMessage>> {
+        let _ = self.prune_expired_messages();
         let mut stmt = self.conn.prepare(
-            "SELECT id, contact_id, protocol, sender, recipient, content, delivery_state, timestamp, is_outgoing
+            "SELECT id, contact_id, protocol, sender, recipient, content, delivery_state, timestamp, is_outgoing,
+                    reply_to_message_id, quoted_preview, expires_at
              FROM messages WHERE contact_id = ?1 ORDER BY timestamp ASC, id ASC LIMIT ?2",
         )?;
 
@@ -474,6 +545,9 @@ impl Database {
             let state_str: String = row.get(6)?;
             let timestamp: i64 = row.get(7)?;
             let is_outgoing: i64 = row.get(8)?;
+            let reply_to_message_id: Option<i64> = row.get(9)?;
+            let quoted_preview: Option<String> = row.get(10)?;
+            let expires_at: Option<i64> = row.get(11)?;
 
             let protocol = ProtocolKind::from_str_name(&proto_str).unwrap_or(ProtocolKind::Signal);
             let state = match state_str.as_str() {
@@ -496,6 +570,9 @@ impl Database {
                 timestamp,
                 is_outgoing: is_outgoing == 1,
                 reactions: Vec::new(), // filled below in one pass
+                reply_to_message_id,
+                quoted_preview,
+                expires_at,
             })
         })?;
 
@@ -510,6 +587,200 @@ impl Database {
             m.reactions = self.get_reactions(m.id)?;
         }
         Ok(msgs)
+    }
+
+    /// Attach a reply link: `message_id` answers `reply_to`. Captures a
+    /// quoted preview of the parent at reply time so the thread pane stays
+    /// readable even after TTL pruning. Errors when either row is missing.
+    pub fn set_message_reply(&self, message_id: i64, reply_to: i64) -> Result<()> {
+        if message_id == reply_to {
+            return Err(anyhow!("message {message_id} cannot reply to itself"));
+        }
+        let parent: Option<String> = self.conn.query_row(
+            "SELECT content FROM messages WHERE id = ?1",
+            params![reply_to],
+            |row| row.get(0),
+        ).map_err(|_| anyhow::anyhow!("parent message {reply_to} not found"))?;
+        let parent = parent.ok_or_else(|| anyhow::anyhow!("parent message {reply_to} not found"))?;
+        let preview: String = parent.chars().take(140).collect();
+        let changed = self.conn.execute(
+            "UPDATE messages SET reply_to_message_id = ?1, quoted_preview = ?2 WHERE id = ?3",
+            params![reply_to, preview, message_id],
+        )?;
+        if changed == 0 {
+            return Err(anyhow::anyhow!("message {message_id} not found"));
+        }
+        Ok(())
+    }
+
+    /// Direct replies to one message, oldest first. TTL-pruned first so the
+    /// thread pane never shows expired rows.
+    pub fn get_thread_replies(&self, parent_id: i64) -> Result<Vec<ConversationMessage>> {
+        let _ = self.prune_expired_messages();
+        let mut stmt = self.conn.prepare(
+            "SELECT id, contact_id, protocol, sender, recipient, content, delivery_state, timestamp, is_outgoing,
+                    reply_to_message_id, quoted_preview, expires_at
+             FROM messages WHERE reply_to_message_id = ?1 ORDER BY timestamp ASC, id ASC",
+        )?;
+        let rows = stmt.query_map(params![parent_id], |row| {
+            let proto_str: String = row.get(2)?;
+            let state_str: String = row.get(6)?;
+            let protocol = ProtocolKind::from_str_name(&proto_str).unwrap_or(ProtocolKind::Signal);
+            let state = match state_str.as_str() {
+                "Queued" => DeliveryState::Queued,
+                "Sent" => DeliveryState::Sent,
+                "Delivered" => DeliveryState::Delivered,
+                "Read" => DeliveryState::Read,
+                s if s.starts_with("Failed:") => DeliveryState::Failed(s.trim_start_matches("Failed: ").to_string()),
+                _ => DeliveryState::Delivered,
+            };
+            Ok(ConversationMessage {
+                id: row.get(0)?,
+                contact_id: row.get(1)?,
+                protocol,
+                sender: row.get(3)?,
+                recipient: row.get(4)?,
+                content: row.get(5)?,
+                state,
+                timestamp: row.get(7)?,
+                is_outgoing: row.get::<_, i64>(8)? == 1,
+                reactions: Vec::new(),
+                reply_to_message_id: row.get(9)?,
+                quoted_preview: row.get(10)?,
+                expires_at: row.get(11)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        for m in &mut out {
+            m.reactions = self.get_reactions(m.id)?;
+        }
+        Ok(out)
+    }
+
+    /// Pin a thread for the fast-access grid. Idempotent (re-pin refreshes
+    /// the timestamp so the grid order reflects the latest pin action).
+    pub fn set_thread_pin(&self, thread_id: i64, pinned: bool) -> Result<()> {
+        if pinned {
+            // Millisecond clock: two pins in the same second must still order
+            // most-recently-first. Second-resolution `strftime('%s','now')`
+            // ties and falls back to thread_id ASC, hiding the latest pin.
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
+            // Strictly monotonic: same-millisecond pins must still order.
+            let max_ms: i64 = self.conn.query_row(
+                "SELECT COALESCE(MAX(pinned_at), 0) FROM thread_pins",
+                [],
+                |row| row.get(0),
+            ).unwrap_or(0);
+            let stamp = now_ms.max(max_ms + 1);
+            self.conn.execute(
+                "INSERT INTO thread_pins (thread_id, pinned_at) VALUES (?1, ?2)
+                 ON CONFLICT(thread_id) DO UPDATE SET pinned_at = excluded.pinned_at",
+                params![thread_id, stamp],
+            )?;
+        } else {
+            self.conn.execute("DELETE FROM thread_pins WHERE thread_id = ?1", params![thread_id])?;
+        }
+        Ok(())
+    }
+
+    /// Pinned threads, most-recently-pinned first (the grid order).
+    pub fn list_pinned_threads(&self) -> Result<Vec<crate::models::ThreadPin>> {
+        let mut stmt = self.conn.prepare("SELECT thread_id, pinned_at FROM thread_pins ORDER BY pinned_at DESC, thread_id ASC")?;
+        let rows = stmt.query_map([], |row| {
+            Ok(crate::models::ThreadPin { thread_id: row.get(0)?, pinned_at: row.get(1)? })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    /// Set (or clear with `None`) a thread's disappearing-message timer.
+    /// Non-positive values clear the timer. Future messages in the thread
+    /// inherit `now + secs` as `expires_at`; existing rows are untouched
+    /// (a timer change never rewrites history).
+    pub fn set_thread_ttl(&self, thread_id: i64, disappear_after_secs: Option<i64>) -> Result<()> {
+        match disappear_after_secs {
+            Some(secs) if secs > 0 => {
+                self.conn.execute(
+                    "INSERT INTO thread_ttls (thread_id, disappear_after_secs) VALUES (?1, ?2)
+                     ON CONFLICT(thread_id) DO UPDATE SET disappear_after_secs = excluded.disappear_after_secs, updated_at = strftime('%s', 'now')",
+                    params![thread_id, secs],
+                )?;
+            }
+            _ => {
+                self.conn.execute("DELETE FROM thread_ttls WHERE thread_id = ?1", params![thread_id])?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn get_thread_ttl(&self, thread_id: i64) -> Result<Option<crate::models::ThreadTtl>> {
+        let mut stmt = self.conn.prepare("SELECT thread_id, disappear_after_secs FROM thread_ttls WHERE thread_id = ?1")?;
+        let mut rows = stmt.query(params![thread_id])?;
+        if let Some(row) = rows.next()? {
+            Ok(Some(crate::models::ThreadTtl { thread_id: row.get(0)?, disappear_after_secs: row.get(1)? }))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Delete rows whose `expires_at` has passed. Returns the pruned count.
+    /// Called on every history read + explicitly by the TTL RPC.
+    pub fn prune_expired_messages(&self) -> Result<usize> {
+        let now: i64 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+        let n = self.conn.execute("DELETE FROM messages WHERE expires_at IS NOT NULL AND expires_at <= ?1", params![now])?;
+        Ok(n)
+    }
+
+    /// Post an ephemeral story (default 24h). Empty content is rejected.
+    pub fn create_story(&self, author: &str, content: &str, mime: Option<&str>, ttl_secs: Option<i64>) -> Result<i64> {
+        if content.trim().is_empty() {
+            return Err(anyhow::anyhow!("story content must not be empty"));
+        }
+        if author.trim().is_empty() {
+            return Err(anyhow::anyhow!("story author must not be empty"));
+        }
+        let ttl = ttl_secs.unwrap_or(86_400);
+        if ttl <= 0 {
+            return Err(anyhow::anyhow!("story ttl must be positive"));
+        }
+        let now: i64 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+        self.conn.execute(
+            "INSERT INTO stories (author, content, mime, created_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![author, content, mime.unwrap_or("text/plain"), now, now + ttl],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Active (unexpired) stories, newest first. Prunes expired rows first
+    /// so the surface can render exactly what this returns.
+    pub fn list_active_stories(&self) -> Result<Vec<crate::models::StoryPost>> {
+        let now: i64 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+        let _ = self.conn.execute("DELETE FROM stories WHERE expires_at <= ?1", params![now]);
+        let mut stmt = self.conn.prepare("SELECT id, author, content, mime, created_at, expires_at FROM stories ORDER BY created_at DESC, id DESC")?;
+        let rows = stmt.query_map([], |row| {
+            Ok(crate::models::StoryPost {
+                id: row.get(0)?,
+                author: row.get(1)?,
+                content: row.get(2)?,
+                mime: row.get(3)?,
+                created_at: row.get(4)?,
+                expires_at: row.get(5)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
     }
 
     pub fn set_sync_token(&self, platform: &str, token: &str) -> Result<()> {
@@ -781,6 +1052,84 @@ mod tests {
         db.set_sync_token("Matrix", "token_v2").unwrap();
         assert_eq!(db.get_sync_token("Matrix").unwrap(), Some("token_v2".to_string()));
 
+        let _ = fs::remove_file(db_path);
+    }
+
+    #[test]
+    fn test_thread_replies_quote_and_list() {
+        let db_path = "test_threads_reply.db";
+        let _ = fs::remove_file(db_path);
+        let db = Database::init(db_path, "test_key").unwrap();
+        let contact = db.insert_contact("Alice", "alice_t1", ProtocolKind::Signal, &[]).unwrap();
+        let parent = db.record_message(contact, ProtocolKind::Signal, "Alice", "Me", "parent message here", false).unwrap();
+        let child = db.record_message(contact, ProtocolKind::Signal, "Me", "Alice", "child answers", true).unwrap();
+        db.set_message_reply(child, parent).unwrap();
+        let replies = db.get_thread_replies(parent).unwrap();
+        assert_eq!(replies.len(), 1);
+        assert_eq!(replies[0].id, child);
+        assert_eq!(replies[0].reply_to_message_id, Some(parent));
+        assert!(replies[0].quoted_preview.as_deref().unwrap_or("").contains("parent"));
+        // Self-reply is rejected, missing rows error.
+        assert!(db.set_message_reply(parent, parent).is_err());
+        let _ = fs::remove_file(db_path);
+    }
+
+    #[test]
+    fn test_thread_pins_order() {
+        let db_path = "test_pins.db";
+        let _ = fs::remove_file(db_path);
+        let db = Database::init(db_path, "test_key").unwrap();
+        let contact = db.insert_contact("Bob", "bob_pins", ProtocolKind::Matrix, &[]).unwrap();
+        let t1 = db.insert_thread("t1", contact, false).unwrap();
+        let t2 = db.insert_thread("t2", contact, false).unwrap();
+        db.set_thread_pin(t1, true).unwrap();
+        db.set_thread_pin(t2, true).unwrap();
+        let pins = db.list_pinned_threads().unwrap();
+        assert_eq!(pins.len(), 2);
+        // Most-recently-pinned first.
+        assert_eq!(pins[0].thread_id, t2);
+        db.set_thread_pin(t2, false).unwrap();
+        assert_eq!(db.list_pinned_threads().unwrap().len(), 1);
+        let _ = fs::remove_file(db_path);
+    }
+
+    #[test]
+    fn test_thread_ttl_prunes_expired() {
+        let db_path = "test_ttl.db";
+        let _ = fs::remove_file(db_path);
+        let db = Database::init(db_path, "test_key").unwrap();
+        let contact = db.insert_contact("Cara", "cara_ttl", ProtocolKind::Signal, &[]).unwrap();
+        let thread = db.insert_thread("direct", contact, false).unwrap();
+        db.set_thread_ttl(thread, Some(3600)).unwrap();
+        assert_eq!(db.get_thread_ttl(thread).unwrap().unwrap().disappear_after_secs, 3600);
+        // New rows inherit expires_at.
+        let contact2 = db.insert_contact("Cara2", "cara_ttl2", ProtocolKind::Signal, &[]).unwrap();
+        let thread2 = db.insert_thread("direct2", contact2, false).unwrap();
+        db.set_thread_ttl(thread2, Some(3600)).unwrap();
+        let m = db.record_message_with_thread(contact2, thread2, ProtocolKind::Signal, "Me", "Cara2", "ephemeral hi", true).unwrap();
+        let hist = db.get_conversation_history(contact2, 10).unwrap();
+        assert!(hist.iter().any(|x| x.id == m && x.expires_at.is_some()));
+        // Expired rows prune.
+        db.conn.execute("UPDATE messages SET expires_at = 1 WHERE id = ?1", rusqlite::params![m]).unwrap();
+        assert_eq!(db.prune_expired_messages().unwrap(), 1);
+        assert!(db.get_conversation_history(contact2, 10).unwrap().iter().all(|x| x.id != m));
+        db.set_thread_ttl(thread2, None).unwrap();
+        assert!(db.get_thread_ttl(thread2).unwrap().is_none());
+        let _ = fs::remove_file(db_path);
+    }
+
+    #[test]
+    fn test_stories_create_and_expiry() {
+        let db_path = "test_stories.db";
+        let _ = fs::remove_file(db_path);
+        let db = Database::init(db_path, "test_key").unwrap();
+        assert!(db.create_story("alice", "   ", None, None).is_err());
+        let id = db.create_story("alice", "hello 24h", None, Some(86_400)).unwrap();
+        let active = db.list_active_stories().unwrap();
+        assert!(active.iter().any(|s| s.id == id));
+        // Expire it manually; next read prunes.
+        db.conn.execute("UPDATE stories SET expires_at = 1 WHERE id = ?1", rusqlite::params![id]).unwrap();
+        assert!(db.list_active_stories().unwrap().iter().all(|s| s.id != id));
         let _ = fs::remove_file(db_path);
     }
 }

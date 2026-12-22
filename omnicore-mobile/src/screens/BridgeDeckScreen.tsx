@@ -1,5 +1,6 @@
 import React from 'react';
 import { View, Text, FlatList, StyleSheet, SafeAreaView } from 'react-native';
+import { DEFAULT_BRAND } from '../lib/brand';
 
 interface BridgeItem {
   protocol: string;
@@ -58,28 +59,28 @@ const styles = StyleSheet.create({
   },
   header: {
     padding: 16,
-    backgroundColor: '#0f172a',
+    backgroundColor: DEFAULT_BRAND.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#1e293b',
+    borderBottomColor: DEFAULT_BRAND.surface2,
   },
   title: {
-    color: '#ffffff',
+    color: DEFAULT_BRAND.accentContrast,
     fontSize: 18,
     fontWeight: 'bold',
   },
   subtitle: {
-    color: '#94a3b8',
+    color: DEFAULT_BRAND.muted,
     fontSize: 12,
     marginTop: 2,
   },
   card: {
-    backgroundColor: '#0f172a',
+    backgroundColor: DEFAULT_BRAND.surface,
     marginHorizontal: 16,
     marginTop: 12,
     padding: 14,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#1e293b',
+    borderColor: DEFAULT_BRAND.surface2,
   },
   cardRow: {
     flexDirection: 'row',
@@ -87,7 +88,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   protocolName: {
-    color: '#ffffff',
+    color: DEFAULT_BRAND.accentContrast,
     fontSize: 15,
     fontWeight: 'bold',
   },
@@ -103,11 +104,11 @@ const styles = StyleSheet.create({
     color: '#34d399',
   },
   statusStandby: {
-    backgroundColor: '#1e293b',
-    color: '#94a3b8',
+    backgroundColor: DEFAULT_BRAND.surface2,
+    color: DEFAULT_BRAND.muted,
   },
   endpoint: {
-    color: '#94a3b8',
+    color: DEFAULT_BRAND.muted,
     fontSize: 12,
     fontFamily: 'monospace',
     marginTop: 6,

@@ -1,6 +1,6 @@
 {
   "name": "omnicore-mobile",
-  "version": "1.20.24",
+  "version": "1.20.25",
   "private": true,
   "scripts": {
     "start": "expo start",
@@ -23,3 +23,4 @@
     "minimatch": "^11.0.12"
   }
 }
+

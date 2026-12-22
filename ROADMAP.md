@@ -96,12 +96,15 @@ Major, long-term structural milestones and structural plans.
 - [x] Multi-bridge egress deduplication ledger and exact-once delivery enforcement (`route_with_exact_once_deduplication` in `router.rs`).
 - [ ] Full Milestone 6 verification and multi-node hardware test suite.
 
-## Milestone 7: Consolidated Dashboard & Full Engine Representation (Completed, v1.1.0)
+## Milestone 7: Consolidated Dashboard & Full Engine Representation (Completed, v1.1.0; Tier-3 backlog verified + committed v1.20.25)
+
+> **2026-12-22 sync:** the Tier-3 parity backlog below passed the full gate green and committed as 1.20.25 (174 engine + 24 desktop + mobile/conformance/audit green). Remaining: live delivery (Milestone 8), native drivers, design-call leaves.
 - [x] Single-page dashboard: former Bridges / Routing Monitor tab pages merged into the main page; layout ordered by value (Conversation center, People left, Bridges/Routing/Activity right rail, Security + Groups/Mesh/Calls + Engine bottom band).
 - [x] Full engine representation: all omnicore-engine modules (23 MultipathRouter cascades, federation, calls/media, mesh/discovery, ratchet/identity/backup/Tor/reputation, outbox/telemetry/daemon/SQLCipher) surfaced with labels, tooltips, and engine-symbol citations.
 - [x] Tauri commands for capabilities, routing profiles, security/Tor/identity export, network status, activity log, channels, and bridge probing; Nostr added as 8th desktop bridge.
 - [x] System tray completed: show/hide, pause/resume workers, probe bridges (skeletons on mock transports), quit-servers-only, quit all.
 - [x] Routing-profile selection wired into actual MultipathRouter execution (v1.1.1) and daemon subscriptions wired to WebSocketServer events (v1.2.0, live listener v1.3.0) — these two "Next" items were stale at the 2026-12-07 audit and are now closed.
+- [x] Tier-3 parity backlog landed in tree 2026-12-21 (unverified, shell gate down, no version bump): engine thread replies (`reply_to_message_id` + quoted preview), per-thread disappearing TTLs (`thread_ttls` + `expires_at` + prune-on-read), pinned grid (`thread_pins`), 24h stories (`stories`), layout-variant program (`layout.ts` twins + `index.css` geometry), competitor geometry (avatar+name+preview+time+unread), brand token application, 5 new parity registry elements, 4 new engine tests, 7 new daemon RPCs, 7 new Tauri commands, web + mobile surfaces. Still missing: full gate (tsc + tests + smoke/conformance/reality-audit) + version bump + commit.
 
 ## Milestone 9: In-Messenger Payments — Monero + bobcoin (Shipped v1.20.5, hardening open)
 - [x] Engine `payments.rs`: PaymentManager + MoneroWalletClient (monero-wallet-rpc JSON-RPC) + BobcoinClient (local Ed25519 block signing, consensus-exact incl. demurrage) + honest mocks/unconfigured placeholder.

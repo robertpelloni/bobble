@@ -11,9 +11,9 @@
 // switch. Parity mode is pure visibility gating: no feature is ever removed
 // or stubbed, so the switch is instant and lossless.
 //
-// This file is mirrored at omnicore-mobile/src/lib/uiMode.ts and the two are
-// kept byte-identical by uiMode.test.mjs (same parity discipline as
-// amounts.ts). Change both together.
+// This file has a mirrored twin and the two are
+// kept byte-identical by uiMode.test.mjs (same twin discipline as
+// amounts.ts/brand.ts). Change both together.
 
 export type SurfaceMode = 'parity' | 'omni';
 
@@ -52,6 +52,11 @@ export const SURFACE_ELEMENTS: SurfaceElement[] = [
   { id: 'receipts', title: 'Delivery receipts', tier: 'parity', competitors: ['whatsapp', 'signal', 'imessage', 'messenger'], purpose: 'Sent/delivered/confirmed state for every message and payment.', priority: 15 },
   { id: 'unread', title: 'Unread indicators', tier: 'parity', competitors: ['whatsapp', 'telegram', 'signal', 'discord', 'slack', 'imessage', 'messenger'], purpose: 'Unread markers on conversations and navigation.', priority: 18 },
   { id: 'groups', title: 'Groups', tier: 'parity', competitors: ['whatsapp', 'telegram', 'signal', 'discord', 'slack', 'imessage', 'messenger'], purpose: 'Group conversations with member lists and posting.', priority: 35 },
+  { id: 'threads', title: 'Threads / replies', tier: 'parity', competitors: ['slack', 'discord', 'telegram'], purpose: 'Side discussions linked to a parent message with quoted preview (engine reply_to_message_id).', priority: 22 },
+  { id: 'pins', title: 'Pinned conversations', tier: 'parity', competitors: ['whatsapp', 'telegram', 'signal'], purpose: 'Fast-access pinned grid in engine pin order (thread_pins).', priority: 12 },
+  { id: 'disappearing-timers', title: 'Disappearing timers', tier: 'parity', competitors: ['signal', 'whatsapp', 'telegram'], purpose: 'Per-thread TTL chip; engine stamps expires_at and prunes on read.', priority: 24 },
+  { id: 'stories', title: 'Stories / status', tier: 'parity', competitors: ['whatsapp', 'instagram', 'messenger'], purpose: 'Ephemeral 24h strip; engine stories table enforces expiry on read.', priority: 26 },
+  { id: 'layout-variants', title: 'Layout variants', tier: 'parity', competitors: ['whatsapp', 'signal', 'discord'], purpose: 'Nav/row/composer geometry switch (layoutVariant) — same handlers and state, shape only.', priority: 28 },
 
   // ---- OmniCore-only: hidden behind the switch in parity mode ----
   { id: 'bridge-deck', title: 'Bridge deck', tier: 'omni', competitors: [], purpose: 'Per-protocol bridge status, priority order, latency, diagnostics, and probing.', priority: 100 },

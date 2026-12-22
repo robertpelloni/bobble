@@ -79,6 +79,63 @@ pub enum DaemonRequest {
         emoji: String,
         author: String,
     },
+    /// Announce (or clear) "`author` is typing" in a conversation — the
+    /// parity tier's typing indicator (every reference messenger has one).
+    /// Ephemeral by design: the state lives in memory with a 3-second TTL
+    /// and is NEVER persisted (typing is a live signal, not history —
+    /// storing it would be both theater and a privacy regression).
+    /// Broadcast as a `typing` EventNotification to sessions subscribed to
+    /// the conversation channel; details: {conversation_id, author,
+    /// is_typing, delivered} where `delivered` is the broadcast_event count.
+    SendTyping {
+        conversation_id: String,
+        author: String,
+        is_typing: bool,
+    },
+    /// TTL-filtered list of who is currently typing in a conversation.
+    /// details: {conversation_id, typers: [author, ...]}.
+    GetTyping {
+        conversation_id: String,
+    },
+    /// Link a message as a reply to a parent (parity tier threads §2.4–2.5).
+    /// details: {message_id, reply_to, quoted_preview}.
+    SetMessageReply {
+        message_id: i64,
+        reply_to: i64,
+    },
+    /// Direct replies to one message (side discussion / thread pane).
+    /// details: the reply rows.
+    GetReplies {
+        message_id: i64,
+    },
+    /// Pin or unpin a thread for the fast-access grid (parity tier §2.6).
+    /// details: {thread_id, pinned, pinned_threads: [thread_id, ...]}.
+    SetThreadPin {
+        thread_id: i64,
+        pinned: bool,
+    },
+    /// Pinned threads in grid order. details: {pins: [{thread_id, pinned_at}]}.
+    GetPinnedThreads,
+    /// Set (secs > 0) or clear (secs <= 0 / null) a thread's
+    /// disappearing-message timer (parity tier §2.3). details: {thread_id,
+    /// disappear_after_secs, pruned}.
+    SetThreadTtl {
+        thread_id: i64,
+        #[serde(default)]
+        disappear_after_secs: Option<i64>,
+    },
+    /// Post an ephemeral 24h story/status (parity tier §2.1/§2.3).
+    /// details: {id, expires_at}.
+    CreateStory {
+        author: String,
+        content: String,
+        #[serde(default)]
+        mime: Option<String>,
+        #[serde(default)]
+        ttl_secs: Option<i64>,
+    },
+    /// Active (unexpired) stories, newest first. details: the story rows.
+    GetStories,
 }
 
 /// Outgoing response payload from engine to client.
@@ -136,7 +193,17 @@ pub struct WebSocketServer {
     // Real identity card of the daemon host (attached by the embedder via
     // set_identity). GetIdentity refuses to fabricate a card when absent.
     identity: Option<Arc<crate::identity::IdentityCard>>,
+    // Ephemeral typing state (parity tier): (conversation_id, author) ->
+    // (conversation_id, author) -> expiry epoch millis. Lives ONLY in
+    // memory with a 3s TTL — typing is a live signal, never history.
+    // Shared as Arc so embedders can touch it through the cloned server handle.
+    typing: Arc<RwLock<HashMap<(String, String), u64>>>,
 }
+
+/// Ephemeral typing-marker TTL: long enough to cover the gap between
+/// client keystroke refreshes, short enough that a vanished client's
+/// "typing…" bubble dies on its own (parity behavior across messengers).
+const TYPING_TTL_MS: u64 = 3_000;
 
 impl std::fmt::Debug for WebSocketServer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -164,6 +231,7 @@ impl WebSocketServer {
             payments: None,
             ledger: None,
             identity: None,
+            typing: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -400,8 +468,18 @@ impl WebSocketServer {
     /// Routes one parsed request to its handler arm. Extracted from
     /// `handle_raw_request` to keep that function flat (envelope parse →
     /// correlate → serialize) and this one purely about dispatch — the
-    /// single-function version tripped the complexity lint at cc 18.
+    /// single-function version tripped the complexity lint at cc 18, and
+    /// folding the payment/ledger cluster back in tripped it again at 17,
+    /// so those five variants live in `dispatch_payment_request`.
     async fn dispatch_request(&self, session_id: &str, req: DaemonRequest) -> DaemonResponse {
+        // Payment/ledger cluster first: returns Err(req) unchanged for
+        // every other variant, so the second match below stays exhaustive
+        // over the non-payment variants (a new variant missing there is a
+        // compile error, not a silent misroute).
+        let req = match self.dispatch_payment_request(req).await {
+            Ok(response) => return response,
+            Err(req) => req,
+        };
         match req {
             DaemonRequest::GetStatus => DaemonResponse::Ok {
                 message: "OmniCore engine daemon active".to_string(),
@@ -415,22 +493,7 @@ impl WebSocketServer {
             // answer for a daemon without an attached card, and clients
             // (mobile Settings) render "not connected" instead of a demo
             // fingerprint.
-            DaemonRequest::GetIdentity => match &self.identity {
-                Some(card) => DaemonResponse::Ok {
-                    message: format!("Identity {} ({})", card.display_name, card.unified_id),
-                    details: Some(serde_json::json!({
-                        "unified_id": card.unified_id,
-                        "display_name": card.display_name,
-                        "fingerprint": card.fingerprint.formatted_fingerprint,
-                        "algorithm": card.fingerprint.algorithm,
-                        "verified": card.verify_signature(),
-                    })),
-                },
-                None => DaemonResponse::Error {
-                    code: 503,
-                    reason: "no identity attached to this daemon (set_identity was never called)".to_string(),
-                },
-            },
+            DaemonRequest::GetIdentity => self.identity_response(),
             DaemonRequest::SendMessage {
                 recipient_id,
                 content,
@@ -440,20 +503,7 @@ impl WebSocketServer {
                 self.send_message_response(recipient_id, content, primary_protocol, fallback_protocol).await
             }
             DaemonRequest::SubscribeEvents { channel_id } => {
-                let mut sessions = self.sessions.write().await;
-                if let Some(sess) = sessions.get_mut(session_id) {
-                    sess.subscribed_channel = channel_id.clone();
-                }
-                DaemonResponse::Ok {
-                    message: format!(
-                        "Subscribed to channel: {}",
-                        // Option<String> must not Debug-print: "Some(\"ops-room\")" leaked
-                        // verbatim into UI notices and daemon responses (found in the
-                        // 2026-12-07 E2E audit). None means every channel.
-                        channel_id.as_deref().unwrap_or("all channels (global events)")
-                    ),
-                    details: None,
-                }
+                self.subscribe_response(session_id, channel_id).await
             }
             DaemonRequest::SyncFederation {
                 channel_id,
@@ -465,25 +515,318 @@ impl WebSocketServer {
                     "clock_keys": since_clock.len(),
                 })),
             },
+            DaemonRequest::ReactToMessage { message_id, emoji, author } => {
+                self.react_to_message_response(message_id, &emoji, &author)
+            }
+            DaemonRequest::SendTyping { conversation_id, author, is_typing } => {
+                self.send_typing_response(&conversation_id, &author, is_typing).await
+            }
+            DaemonRequest::GetTyping { conversation_id } => {
+                self.get_typing_response(&conversation_id).await
+            }
+            DaemonRequest::SetMessageReply { message_id, reply_to } => {
+                self.set_message_reply_response(message_id, reply_to)
+            }
+            DaemonRequest::GetReplies { message_id } => {
+                self.get_replies_response(message_id)
+            }
+            DaemonRequest::SetThreadPin { thread_id, pinned } => {
+                self.set_thread_pin_response(thread_id, pinned)
+            }
+            DaemonRequest::GetPinnedThreads => self.get_pinned_threads_response(),
+            DaemonRequest::SetThreadTtl { thread_id, disappear_after_secs } => {
+                self.set_thread_ttl_response(thread_id, disappear_after_secs)
+            }
+            DaemonRequest::CreateStory { author, content, mime, ttl_secs } => {
+                self.create_story_response(&author, &content, mime.as_deref(), ttl_secs)
+            }
+            DaemonRequest::GetStories => self.get_stories_response(),
+            // Unreachable: dispatch_payment_request consumed every
+            // payment/ledger variant or handed the request back here, and
+            // every non-payment variant has an arm above.
+            other => self.dispatch_payment_request(other).await.unwrap_or_else(|_| DaemonResponse::Error {
+                code: 500,
+                reason: "internal dispatch error: unhandled request variant".to_string(),
+            }),
+        }
+    }
+
+    /// Payment + ledger RPCs (five variants). Split from
+    /// `dispatch_request` purely for complexity budget — the honesty
+    /// contracts (never a fake balance / txid / ledger row) live in the
+    /// per-variant response helpers. `Err(req)` returns non-payment
+    /// requests untouched so the caller's match stays exhaustive.
+    async fn dispatch_payment_request(
+        &self,
+        req: DaemonRequest,
+    ) -> std::result::Result<DaemonResponse, DaemonRequest> {
+        match req {
             // Payments: probe wallet backends. Without an attached
             // PaymentManager the response says so — never a fake balance.
-            DaemonRequest::GetWalletStatus => self.payments_status_response().await,
+            DaemonRequest::GetWalletStatus => Ok(self.payments_status_response().await),
             // Payments: direct wallet handoff. The txid (or block hash) is
             // returned ONLY on real backend acceptance — matching the
             // SendMessage honesty contract.
             DaemonRequest::SendPayment { asset, amount_base, to, memo } => {
-                self.send_payment_response(asset, amount_base, to, memo).await
+                Ok(self.send_payment_response(asset, amount_base, to, memo).await)
             }
             // Ledger: shared with the embedder's SQLCipher database. 503
             // when no ledger is attached — the daemon never invents rows.
-            DaemonRequest::GetPayments { thread_id } => self.get_payments_response(thread_id),
+            DaemonRequest::GetPayments { thread_id } => Ok(self.get_payments_response(thread_id)),
             DaemonRequest::CreatePaymentRequest { thread_id, counterparty, asset, amount_base, memo } => {
-                self.create_payment_request_response(thread_id, &counterparty, &asset, amount_base, memo.as_deref())
+                Ok(self.create_payment_request_response(thread_id, &counterparty, &asset, amount_base, memo.as_deref()))
             }
-            DaemonRequest::CheckPaymentConfirmations => self.check_payment_confirmations_response().await,
-            DaemonRequest::ReactToMessage { message_id, emoji, author } => {
-                self.react_to_message_response(message_id, &emoji, &author)
+            DaemonRequest::CheckPaymentConfirmations => Ok(self.check_payment_confirmations_response().await),
+            other => Err(other),
+        }
+    }
+
+    /// GetIdentity response: the attached host card, or an honest 503.
+    fn identity_response(&self) -> DaemonResponse {
+        match &self.identity {
+            Some(card) => DaemonResponse::Ok {
+                message: format!("Identity {} ({})", card.display_name, card.unified_id),
+                details: Some(serde_json::json!({
+                    "unified_id": card.unified_id,
+                    "display_name": card.display_name,
+                    "fingerprint": card.fingerprint.formatted_fingerprint,
+                    "algorithm": card.fingerprint.algorithm,
+                    "verified": card.verify_signature(),
+                })),
+            },
+            None => DaemonResponse::Error {
+                code: 503,
+                reason: "no identity attached to this daemon (set_identity was never called)".to_string(),
+            },
+        }
+    }
+
+    /// SubscribeEvents response: records the session's channel filter.
+    async fn subscribe_response(&self, session_id: &str, channel_id: Option<String>) -> DaemonResponse {
+        let mut sessions = self.sessions.write().await;
+        if let Some(sess) = sessions.get_mut(session_id) {
+            sess.subscribed_channel = channel_id.clone();
+        }
+        drop(sessions);
+        DaemonResponse::Ok {
+            message: format!(
+                "Subscribed to channel: {}",
+                // Option<String> must not Debug-print: "Some(\"ops-room\")" leaked
+                // verbatim into UI notices and daemon responses (found in the
+                // 2026-12-07 E2E audit). None means every channel.
+                channel_id.as_deref().unwrap_or("all channels (global events)")
+            ),
+            details: None,
+        }
+    }
+
+    /// SendTyping response: update the ephemeral typing map and broadcast
+    /// a `typing` event to the conversation's channel subscribers.
+    /// `is_typing = false` clears the marker immediately (client stopped
+    /// typing or sent). Purely in-memory with a 3s TTL — typing is a live
+    /// signal, never history, so nothing here touches the ledger. `pub` for
+    /// the desktop embedder's Tauri commands (same shared map the network
+    /// RPCs update — desktop and mobile markers land in ONE state).
+    pub async fn send_typing_response(&self, conversation_id: &str, author: &str, is_typing: bool) -> DaemonResponse {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        {
+            let mut typing = self.typing.write().await;
+            if is_typing {
+                typing.insert((conversation_id.to_string(), author.to_string()), now_ms + TYPING_TTL_MS);
+            } else {
+                typing.remove(&(conversation_id.to_string(), author.to_string()));
             }
+        }
+        let delivered = self
+            .broadcast_event(
+                "typing",
+                serde_json::json!({
+                    "conversation_id": conversation_id,
+                    "author": author,
+                    "is_typing": is_typing,
+                }),
+                Some(conversation_id),
+            )
+            .await;
+        DaemonResponse::Ok {
+            message: format!("Typing state updated for {} in {}", author, conversation_id),
+            details: Some(serde_json::json!({
+                "conversation_id": conversation_id,
+                "author": author,
+                "is_typing": is_typing,
+                "delivered": delivered,
+            })),
+        }
+    }
+
+    /// GetTyping response: TTL-pruned list of who is typing in a
+    /// conversation right now. Pruning on read keeps the map bounded
+    /// without a background sweeper. `pub` for the desktop embedder.
+    pub async fn get_typing_response(&self, conversation_id: &str) -> DaemonResponse {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        let mut typing = self.typing.write().await;
+        typing.retain(|_, expiry| *expiry > now_ms);
+        let mut typers: Vec<String> = typing
+            .keys()
+            .filter(|(conv, _)| conv == conversation_id)
+            .map(|(_, author)| author.clone())
+            .collect();
+        typers.sort();
+        DaemonResponse::Ok {
+            message: format!("{} typing in {}", typers.len(), conversation_id),
+            details: Some(serde_json::json!({
+                "conversation_id": conversation_id,
+                "typers": typers,
+            })),
+        }
+    }
+
+    /// Shared ledger guard: returns the open database or the honest 503.
+    /// Keeps the std Mutex scope tight and never holds it across .await.
+    fn ledger_db(&self) -> Result<std::sync::MutexGuard<'_, Option<crate::db::Database>>, DaemonResponse> {
+        let Some(ledger) = &self.ledger else {
+            return Err(DaemonResponse::Error {
+                code: 503,
+                reason: "ledger not attached to this daemon (set_ledger was never called)".to_string(),
+            });
+        };
+        let guard = ledger.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_none() {
+            return Err(DaemonResponse::Error {
+                code: 503,
+                reason: "ledger attached but the database is not open yet (init_engine has not run)".to_string(),
+            });
+        }
+        Ok(guard)
+    }
+
+    /// SetMessageReply: link a message to its parent thread. 503 without a
+    /// ledger; 400 for self-reply; 500 with the verbatim store error.
+    fn set_message_reply_response(&self, message_id: i64, reply_to: i64) -> DaemonResponse {
+        if message_id == reply_to {
+            return DaemonResponse::Error { code: 400, reason: "a message cannot reply to itself".to_string() };
+        }
+        let mut guard = match self.ledger_db() { Ok(g) => g, Err(e) => return e };
+        let Some(db) = guard.as_mut() else {
+            return DaemonResponse::Error { code: 503, reason: "ledger attached but the database is not open yet (init_engine has not run)".to_string() };
+        };
+        match db.set_message_reply(message_id, reply_to) {
+            Ok(()) => match db.get_thread_replies(reply_to) {
+                Ok(replies) => {
+                    let preview = replies.iter().find(|m| m.id == message_id).and_then(|m| m.quoted_preview.clone());
+                    DaemonResponse::Ok {
+                        message: format!("message {message_id} replies to {reply_to}"),
+                        details: Some(serde_json::json!({ "message_id": message_id, "reply_to": reply_to, "quoted_preview": preview })),
+                    }
+                }
+                Err(e) => DaemonResponse::Error { code: 500, reason: format!("reply read-back failed: {e}") },
+            },
+            Err(e) => DaemonResponse::Error { code: 500, reason: format!("reply link failed: {e}") },
+        }
+    }
+
+    /// GetReplies: direct thread children, oldest first.
+    fn get_replies_response(&self, message_id: i64) -> DaemonResponse {
+        let guard = match self.ledger_db() { Ok(g) => g, Err(e) => return e };
+        let Some(db) = guard.as_ref() else {
+            return DaemonResponse::Error { code: 503, reason: "ledger attached but the database is not open yet (init_engine has not run)".to_string() };
+        };
+        match db.get_thread_replies(message_id) {
+            Ok(rows) => DaemonResponse::Ok {
+                message: format!("{} replie(s) to {message_id}", rows.len()),
+                details: Some(serde_json::json!(rows)),
+            },
+            Err(e) => DaemonResponse::Error { code: 500, reason: format!("reply read failed: {e}") },
+        }
+    }
+
+    /// SetThreadPin: pin/unpin + return the grid order for direct render.
+    fn set_thread_pin_response(&self, thread_id: i64, pinned: bool) -> DaemonResponse {
+        let guard = match self.ledger_db() { Ok(g) => g, Err(e) => return e };
+        let Some(db) = guard.as_ref() else {
+            return DaemonResponse::Error { code: 503, reason: "ledger attached but the database is not open yet (init_engine has not run)".to_string() };
+        };
+        if let Err(e) = db.set_thread_pin(thread_id, pinned) {
+            return DaemonResponse::Error { code: 500, reason: format!("pin write failed: {e}") };
+        }
+        match db.list_pinned_threads() {
+            Ok(pins) => DaemonResponse::Ok {
+                message: if pinned { format!("thread {thread_id} pinned") } else { format!("thread {thread_id} unpinned") },
+                details: Some(serde_json::json!({ "thread_id": thread_id, "pinned": pinned, "pins": pins })),
+            },
+            Err(e) => DaemonResponse::Error { code: 500, reason: format!("pin read-back failed: {e}") },
+        }
+    }
+
+    /// GetPinnedThreads: the fast-access grid order, most recent first.
+    fn get_pinned_threads_response(&self) -> DaemonResponse {
+        let guard = match self.ledger_db() { Ok(g) => g, Err(e) => return e };
+        let Some(db) = guard.as_ref() else {
+            return DaemonResponse::Error { code: 503, reason: "ledger attached but the database is not open yet (init_engine has not run)".to_string() };
+        };
+        match db.list_pinned_threads() {
+            Ok(pins) => DaemonResponse::Ok {
+                message: format!("{} pinned thread(s)", pins.len()),
+                details: Some(serde_json::json!({ "pins": pins })),
+            },
+            Err(e) => DaemonResponse::Error { code: 500, reason: format!("pin read failed: {e}") },
+        }
+    }
+
+    /// SetThreadTtl: arm/clear the disappearing-message timer + prune now
+    /// so the next history read is already clean.
+    fn set_thread_ttl_response(&self, thread_id: i64, disappear_after_secs: Option<i64>) -> DaemonResponse {
+        let guard = match self.ledger_db() { Ok(g) => g, Err(e) => return e };
+        let Some(db) = guard.as_ref() else {
+            return DaemonResponse::Error { code: 503, reason: "ledger attached but the database is not open yet (init_engine has not run)".to_string() };
+        };
+        if let Err(e) = db.set_thread_ttl(thread_id, disappear_after_secs) {
+            return DaemonResponse::Error { code: 500, reason: format!("timer write failed: {e}") };
+        }
+        let pruned = db.prune_expired_messages().unwrap_or(0);
+        DaemonResponse::Ok {
+            message: match disappear_after_secs {
+                Some(s) if s > 0 => format!("thread {thread_id} messages disappear after {s}s"),
+                _ => format!("thread {thread_id} timer cleared"),
+            },
+            details: Some(serde_json::json!({ "thread_id": thread_id, "disappear_after_secs": disappear_after_secs, "pruned": pruned })),
+        }
+    }
+
+    /// CreateStory: 24h-by-default ephemeral post. Verbatim validation
+    /// errors, never a fabricated row.
+    fn create_story_response(&self, author: &str, content: &str, mime: Option<&str>, ttl_secs: Option<i64>) -> DaemonResponse {
+        let guard = match self.ledger_db() { Ok(g) => g, Err(e) => return e };
+        let Some(db) = guard.as_ref() else {
+            return DaemonResponse::Error { code: 503, reason: "ledger attached but the database is not open yet (init_engine has not run)".to_string() };
+        };
+        match db.create_story(author, content, mime, ttl_secs) {
+            Ok(id) => DaemonResponse::Ok {
+                message: format!("story {id} posted"),
+                details: Some(serde_json::json!({ "id": id })),
+            },
+            Err(e) => DaemonResponse::Error { code: 400, reason: format!("story rejected: {e}") },
+        }
+    }
+
+    /// GetStories: active rows only (expired pruned on read).
+    fn get_stories_response(&self) -> DaemonResponse {
+        let guard = match self.ledger_db() { Ok(g) => g, Err(e) => return e };
+        let Some(db) = guard.as_ref() else {
+            return DaemonResponse::Error { code: 503, reason: "ledger attached but the database is not open yet (init_engine has not run)".to_string() };
+        };
+        match db.list_active_stories() {
+            Ok(rows) => DaemonResponse::Ok {
+                message: format!("{} active storie(s)", rows.len()),
+                details: Some(serde_json::json!(rows)),
+            },
+            Err(e) => DaemonResponse::Error { code: 500, reason: format!("story read failed: {e}") },
         }
     }
 
@@ -981,6 +1324,108 @@ mod tests {
         assert!(pushed.contains("message_dispatched"), "pushed: {}", pushed);
 
         client.close(None).await.unwrap();
+    }
+
+    /// Typing indicators (parity tier): the RPC pair must record, list,
+    /// and clear ephemeral state, and broadcast the signal to channel
+    /// subscribers — without ever persisting anything. Two clients model
+    /// the real cross-device path: the watcher (subscribed) receives the
+    /// pushed event while the sender receives its RPC reply. (One socket
+    /// playing both roles receives the broadcast BEFORE the reply frame —
+    /// send_typing_response broadcasts before returning — so a single-
+    /// client test would race its own frames.)
+    #[tokio::test]
+    async fn test_typing_rpc_records_lists_clears_ephemeral_state() {
+        use futures_util::{SinkExt as _, StreamExt as _};
+        let server = Arc::new(WebSocketServer::new("127.0.0.1", 0));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = Arc::clone(&server);
+        tokio::spawn(async move { let _ = WebSocketServer::run_tcp_listener(srv, listener).await; });
+        // Watcher: subscribed to the conversation channel.
+        let (mut watcher, _) = tokio_tungstenite::connect_async(format!("ws://{}", addr)).await.unwrap();
+        let sub = serde_json::to_string(&DaemonRequest::SubscribeEvents { channel_id: Some("alice_unified_1".to_string()) }).unwrap();
+        watcher.send(tokio_tungstenite::tungstenite::Message::Text(sub)).await.unwrap();
+        let _sub_reply = watcher.next().await.unwrap().unwrap();
+        // Sender: not subscribed, so it sees only its RPC replies.
+        let (mut sender, _) = tokio_tungstenite::connect_async(format!("ws://{}", addr)).await.unwrap();
+
+        // SendTyping(true): Ok with the honest delivered count on the SENDER.
+        let typing_on = serde_json::to_string(&DaemonRequest::SendTyping {
+            conversation_id: "alice_unified_1".to_string(),
+            author: "bob".to_string(),
+            is_typing: true,
+        }).unwrap();
+        sender.send(tokio_tungstenite::tungstenite::Message::Text(typing_on)).await.unwrap();
+        let reply = sender.next().await.unwrap().unwrap().into_text().unwrap();
+        assert!(reply.contains("Typing state updated for bob"), "reply: {}", reply);
+        assert!(reply.contains("\"delivered\":1"), "expected 1 subscriber delivered, got: {}", reply);
+
+        // The WATCHER gets the pushed `typing` frame for the conversation.
+        let pushed = tokio::time::timeout(std::time::Duration::from_secs(5), watcher.next()).await.unwrap().unwrap().unwrap().into_text().unwrap();
+        assert!(pushed.contains("\"event_type\":\"typing\""), "pushed: {}", pushed);
+        assert!(pushed.contains("\"author\":\"bob\""), "pushed: {}", pushed);
+
+        // GetTyping lists bob while the marker is fresh.
+        let query = serde_json::to_string(&DaemonRequest::GetTyping { conversation_id: "alice_unified_1".to_string() }).unwrap();
+        sender.send(tokio_tungstenite::tungstenite::Message::Text(query)).await.unwrap();
+        let reply = sender.next().await.unwrap().unwrap().into_text().unwrap();
+        assert!(reply.contains("\"typers\":[\"bob\"]"), "typers: {}", reply);
+
+        // SendTyping(false) clears immediately — and clears the right key:
+        // alice typing elsewhere must not be dropped by bob's clear.
+        let _ = server.handle_raw_request("sess_x", &serde_json::to_string(&DaemonRequest::SendTyping {
+            conversation_id: "alice_unified_1".to_string(),
+            author: "alice".to_string(),
+            is_typing: true,
+        }).unwrap()).await.unwrap();
+        // That in-process call broadcast to the watcher too; drain it.
+        let _drained = tokio::time::timeout(std::time::Duration::from_secs(5), watcher.next()).await.unwrap().unwrap().unwrap();
+        let typing_off = serde_json::to_string(&DaemonRequest::SendTyping {
+            conversation_id: "alice_unified_1".to_string(),
+            author: "bob".to_string(),
+            is_typing: false,
+        }).unwrap();
+        sender.send(tokio_tungstenite::tungstenite::Message::Text(typing_off)).await.unwrap();
+        let _off_reply = sender.next().await.unwrap().unwrap();
+        // bob's clear also pushed a typing event; drain it.
+        let _drained = tokio::time::timeout(std::time::Duration::from_secs(5), watcher.next()).await.unwrap().unwrap().unwrap();
+        let query = serde_json::to_string(&DaemonRequest::GetTyping { conversation_id: "alice_unified_1".to_string() }).unwrap();
+        sender.send(tokio_tungstenite::tungstenite::Message::Text(query)).await.unwrap();
+        let reply = sender.next().await.unwrap().unwrap().into_text().unwrap();
+        assert!(reply.contains("\"typers\":[\"alice\"]"), "alice must remain, got: {}", reply);
+
+        watcher.close(None).await.unwrap();
+        sender.close(None).await.unwrap();
+    }
+
+    /// Typing markers must die on their own after the TTL — a vanished
+    /// client's "typing…" bubble never lingers forever (parity behavior).
+    #[tokio::test]
+    async fn test_typing_marker_expires_after_ttl() {
+        let server = WebSocketServer::new("127.0.0.1", 0);
+        let resp = server.handle_raw_request("sess_t", &serde_json::to_string(&DaemonRequest::SendTyping {
+            conversation_id: "conv".to_string(),
+            author: "ghost".to_string(),
+            is_typing: true,
+        }).unwrap()).await.unwrap();
+        assert!(resp.contains("Typing state updated"), "{}", resp);
+        let resp = server.handle_raw_request("sess_t", &serde_json::to_string(&DaemonRequest::GetTyping {
+            conversation_id: "conv".to_string(),
+        }).unwrap()).await.unwrap();
+        assert!(resp.contains("\"typers\":[\"ghost\"]"), "{}", resp);
+        // Expire the marker by rewinding its expiry past the TTL, the same
+        // condition wall-clock expiry prunes on read.
+        {
+            let mut typing = server.typing.write().await;
+            for expiry in typing.values_mut() {
+                *expiry = expiry.saturating_sub(TYPING_TTL_MS + 1);
+            }
+        }
+        let resp = server.handle_raw_request("sess_t", &serde_json::to_string(&DaemonRequest::GetTyping {
+            conversation_id: "conv".to_string(),
+        }).unwrap()).await.unwrap();
+        assert!(resp.contains("\"typers\":[]"), "expired marker must prune, got: {}", resp);
     }
 
     #[tokio::test]

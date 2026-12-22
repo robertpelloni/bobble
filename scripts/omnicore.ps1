@@ -74,6 +74,9 @@ switch ($Command) {
     # Surface-mode registry tests (v1.20.18): uiMode.ts web/mobile twins must
     # stay byte-identical and the parity/omni gating semantics are locked.
     node --test omnicore-mobile/src/lib/uiMode.test.mjs; if ($LASTEXITCODE -ne 0) { throw 'uiMode registry tests failed' }
+    # White-label brand tokens (ui-parity.md §4): brand.ts web/mobile twins
+    # must stay byte-identical and the fail-closed resolution is locked.
+    node --test omnicore-mobile/src/lib/brand.test.mjs; if ($LASTEXITCODE -ne 0) { throw 'brand token tests failed' }
     # Wire-contract conformance (v1.20.15): server.rs, MANUAL.md and
     # daemon-commands.mjs must agree or the build fails.
     node scripts/wire-contract-conformance.mjs; if ($LASTEXITCODE -ne 0) { throw 'wire-contract conformance failed' }

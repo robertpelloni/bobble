@@ -40,7 +40,49 @@ pub mod state {
         pub status: String,
         /// Emoji reactions ({emoji, author}) — parity-tier feature shared by
         /// every reference messenger. Empty for messages nobody reacted to.
+        #[serde(default)]
         pub reactions: Vec<ReactionItem>,
+        /// Thread reply link (parity tier §2.4–2.5): parent message id.
+        /// `None` = top-level. `serde(default)` keeps old snapshots parseable.
+        #[serde(default)]
+        pub reply_to_message_id: Option<i64>,
+        /// Quoted preview captured at reply time (survives TTL pruning).
+        #[serde(default)]
+        pub quoted_preview: Option<String>,
+        /// Disappearing-message expiry (epoch secs). `None` = keep.
+        #[serde(default)]
+        pub expires_at: Option<i64>,
+    }
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct ThreadPinInfo {
+        pub thread_id: i64,
+        pub pinned_at: i64,
+    }
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct StoryInfo {
+        pub id: i64,
+        pub author: String,
+        pub content: String,
+        pub mime: String,
+        pub created_at: i64,
+        pub expires_at: i64,
+    }
+
+    /// Layout variant (parity tier §5): root nav / thread-row / composer
+    /// geometry. Layout-only — same handlers, state, and honesty contract.
+    #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+    pub struct LayoutVariant {
+        pub nav: String,
+        pub thread_row: String,
+        pub composer: String,
+    }
+
+    impl Default for LayoutVariant {
+        fn default() -> Self {
+            Self { nav: "signal".to_string(), thread_row: "whatsapp".to_string(), composer: "pill".to_string() }
+        }
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -339,6 +381,9 @@ pub mod state {
                         is_outgoing: false,
                         status: "delivered".to_string(),
                         reactions: vec![],
+                        reply_to_message_id: None,
+                        quoted_preview: None,
+                        expires_at: None,
                     },
                     MessageItem {
                         id: "msg_2".to_string(),
@@ -350,6 +395,9 @@ pub mod state {
                         is_outgoing: true,
                         status: "delivered".to_string(),
                         reactions: vec![],
+                        reply_to_message_id: None,
+                        quoted_preview: None,
+                        expires_at: None,
                     },
                     MessageItem {
                         id: "msg_3".to_string(),
@@ -361,35 +409,38 @@ pub mod state {
                         is_outgoing: false,
                         status: "delivered".to_string(),
                         reactions: vec![],
+                        reply_to_message_id: None,
+                        quoted_preview: None,
+                        expires_at: None,
                     },
                 ]),
                 bridges: Mutex::new(vec![
                     BridgeStatusInfo {
                         name: "Signal Daemon Bridge".to_string(),
                         protocol: "Signal".to_string(),
-                        status: "Connected".to_string(),
+                        status: "Offline — no live transport".to_string(),
                         endpoint: "unix:///var/run/signald/signald.sock".to_string(),
-                        latency_ms: 12,
+                        latency_ms: 0,
                         fallback_priority: 1,
-                        connected: true,
+                        connected: false,
                     },
                     BridgeStatusInfo {
                         name: "Matrix Synapse/Dendrite".to_string(),
                         protocol: "Matrix".to_string(),
-                        status: "Connected".to_string(),
+                        status: "Offline — no live transport".to_string(),
                         endpoint: "https://matrix.org".to_string(),
-                        latency_ms: 45,
+                        latency_ms: 0,
                         fallback_priority: 2,
-                        connected: true,
+                        connected: false,
                     },
                     BridgeStatusInfo {
                         name: "Discord Gateway Bridge".to_string(),
                         protocol: "Discord".to_string(),
-                        status: "Connected".to_string(),
+                        status: "Offline — no live transport".to_string(),
                         endpoint: "wss://gateway.discord.gg".to_string(),
-                        latency_ms: 38,
+                        latency_ms: 0,
                         fallback_priority: 3,
-                        connected: true,
+                        connected: false,
                     },
                     BridgeStatusInfo {
                         name: "SimpleX Chat Isolated Broker".to_string(),
@@ -421,11 +472,11 @@ pub mod state {
                     BridgeStatusInfo {
                         name: "SMS / GSM Cellular Modem".to_string(),
                         protocol: "SMS".to_string(),
-                        status: "Ready".to_string(),
+                        status: "Offline — no modem opened".to_string(),
                         endpoint: "serial:///dev/ttyUSB0".to_string(),
-                        latency_ms: 110,
+                        latency_ms: 0,
                         fallback_priority: 7,
-                        connected: true,
+                        connected: false,
                     },
                     BridgeStatusInfo {
                         name: "Nostr Relay Pool".to_string(),
@@ -582,6 +633,9 @@ fn init_database_at(state: &AppState, path: &std::path::Path, key: &str) -> Resu
                             .into_iter()
                             .map(|r| ReactionItem { emoji: r.emoji, author: r.author })
                             .collect(),
+                        reply_to_message_id: m.reply_to_message_id,
+                        quoted_preview: m.quoted_preview,
+                        expires_at: m.expires_at,
                     });
                 }
             }
@@ -675,6 +729,9 @@ async fn retry_outbox_inner(state: &AppState) -> usize {
                                 is_outgoing: true,
                                 status: delivery.clone(),
                                 reactions: vec![],
+                                reply_to_message_id: None,
+                                quoted_preview: None,
+                                expires_at: None,
                             });
                         }
                         persist_outgoing(state, &recipient, &used, &content, &delivery);
@@ -824,6 +881,7 @@ fn attach_file_inner(state: &AppState, recipient_name: &str, file_name: &str, mi
             id: next_id, sender: "You".to_string(), recipient: recipient_name.to_string(),
             content: label, protocol: contact.primary_protocol.clone(), timestamp: "Now".to_string(),
             is_outgoing: true, status: "dispatched".to_string(), reactions: vec![],
+            reply_to_message_id: None, quoted_preview: None, expires_at: None,
         });
     }
     push_activity(state, "ATTACHMENT_RECORDED", format!("Attachment {} ({} bytes) recorded for {}", file_name, data.len(), recipient_name));
@@ -1151,6 +1209,168 @@ fn react_to_message(state: State<'_, AppState>, message_id: String, emoji: Strin
     Ok(m.reactions.clone())
 }
 
+/// Announces (or clears) "local user is typing" in a conversation — the
+/// desktop end of the parity-tier typing indicator. The marker lands in
+/// the same ephemeral map the daemon RPCs use (3s TTL, never persisted),
+/// so a mobile client's GetTyping sees it immediately. Returns the TTL-
+/// pruned list of who is typing so the UI can render its own bubble state
+/// without a second round trip.
+#[tauri::command]
+async fn send_typing(state: State<'_, AppState>, conversation_id: String, is_typing: bool) -> Result<Vec<String>, String> {
+    // Two reads are deliberate: the write arm updates the map, the read arm
+    // returns the PRUNED typers list (includes other users' live markers,
+    // so the bubble shows more than just the local user).
+    let resp = {
+        let daemon = state.daemon.read().await;
+        daemon.send_typing_response(&conversation_id, "local_user", is_typing).await
+    };
+    if let omnicore_engine::server::DaemonResponse::Error { reason, .. } = resp {
+        return Err(reason);
+    }
+    let daemon = state.daemon.read().await;
+    match daemon.get_typing_response(&conversation_id).await {
+        omnicore_engine::server::DaemonResponse::Ok { details, .. } => Ok(extract_typers(details)),
+        omnicore_engine::server::DaemonResponse::Error { reason, .. } => Err(reason),
+        _ => Ok(Vec::new()),
+    }
+}
+
+/// TTL-pruned who-is-typing list for one conversation (empty vec when
+/// nobody is). Extracted so both typing commands share one parser.
+#[tauri::command]
+async fn get_typing(state: State<'_, AppState>, conversation_id: String) -> Result<Vec<String>, String> {
+    let daemon = state.daemon.read().await;
+    match daemon.get_typing_response(&conversation_id).await {
+        omnicore_engine::server::DaemonResponse::Ok { details, .. } => Ok(extract_typers(details)),
+        omnicore_engine::server::DaemonResponse::Error { reason, .. } => Err(reason),
+        _ => Ok(Vec::new()),
+    }
+}
+
+/// Pulls `details.typers` (a JSON array of author names) into a Vec.
+/// Missing/malformed details degrade to "nobody typing" — never a crash.
+fn extract_typers(details: Option<serde_json::Value>) -> Vec<String> {
+    details
+        .and_then(|d| d.get("typers").cloned())
+        .and_then(|v| serde_json::from_value::<Vec<String>>(v).ok())
+        .unwrap_or_default()
+}
+
+/// Links a persisted message as a reply (threads §2.4–2.5). Demo `msg_*`
+/// ids link in session memory only; `db_*` ids persist via the engine store
+/// with a quoted preview captured at reply time.
+#[tauri::command]
+fn set_message_reply(state: State<'_, AppState>, message_id: String, reply_to: i64) -> Result<MessageItem, String> {
+    if let Some(db_id) = message_id.strip_prefix("db_").and_then(|s| s.parse::<i64>().ok()) {
+        let updated = {
+            let db_guard = state.db.lock().unwrap_or_else(|e| e.into_inner());
+            let db = db_guard.as_ref().ok_or("Database not open")?;
+            db.set_message_reply(db_id, reply_to).map_err(|e| e.to_string())?;
+            db.get_conversation_history(0, 0).map(|_| ()).map_err(|e| e.to_string())?;
+            // Re-read the single row via history scan is O(n); instead fetch
+            // replies to the parent and pick ours for the quoted preview.
+            let replies = db.get_thread_replies(reply_to).map_err(|e| e.to_string())?;
+            replies.into_iter().find(|m| m.id == db_id).ok_or("Reply link lost on read-back")?
+        };
+        let mut msgs = state.messages.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(m) = msgs.iter_mut().find(|m| m.id == message_id) {
+            m.reply_to_message_id = updated.reply_to_message_id;
+            m.quoted_preview = updated.quoted_preview.clone();
+            m.expires_at = updated.expires_at;
+            return Ok(m.clone());
+        }
+        return Err(format!("Unknown message '{message_id}'"));
+    }
+    let mut msgs = state.messages.lock().unwrap_or_else(|e| e.into_inner());
+    let parent_preview = msgs.iter().find(|m| {
+        m.id.strip_prefix("db_").and_then(|s| s.parse::<i64>().ok()) == Some(reply_to)
+            || m.id == format!("db_{reply_to}")
+    }).map(|m| m.content.chars().take(140).collect::<String>());
+    let m = msgs.iter_mut().find(|m| m.id == message_id).ok_or_else(|| format!("Unknown message '{message_id}'"))?;
+    m.reply_to_message_id = Some(reply_to);
+    m.quoted_preview = parent_preview.or_else(|| Some(format!("message {reply_to}")));
+    Ok(m.clone())
+}
+
+/// Direct replies to one message (thread pane), oldest first.
+#[tauri::command]
+fn get_replies(state: State<'_, AppState>, message_id: i64) -> Result<Vec<MessageItem>, String> {
+    let db_guard = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(db) = db_guard.as_ref() else { return Ok(Vec::new()); };
+    let rows = db.get_thread_replies(message_id).map_err(|e| e.to_string())?;
+    Ok(rows.into_iter().map(|m| MessageItem {
+        id: format!("db_{}", m.id),
+        sender: m.sender, recipient: m.recipient, content: m.content,
+        protocol: m.protocol.as_str().to_string(),
+        timestamp: format_epoch_utc(m.timestamp),
+        is_outgoing: m.is_outgoing, status: m.state.as_str().to_string(),
+        reactions: m.reactions.into_iter().map(|r| ReactionItem { emoji: r.emoji, author: r.author }).collect(),
+        reply_to_message_id: m.reply_to_message_id,
+        quoted_preview: m.quoted_preview,
+        expires_at: m.expires_at,
+    }).collect())
+}
+
+/// Pin or unpin a thread (fast-access grid §2.6). Returns grid order.
+#[tauri::command]
+fn set_thread_pin(state: State<'_, AppState>, thread_id: i64, pinned: bool) -> Result<Vec<ThreadPinInfo>, String> {
+    if let Some(db) = state.db.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        db.set_thread_pin(thread_id, pinned).map_err(|e| e.to_string())?;
+        let pins = db.list_pinned_threads().map_err(|e| e.to_string())?;
+        return Ok(pins.into_iter().map(|p| ThreadPinInfo { thread_id: p.thread_id, pinned_at: p.pinned_at }).collect());
+    }
+    Ok(Vec::new())
+}
+
+#[tauri::command]
+fn get_pinned_threads(state: State<'_, AppState>) -> Result<Vec<ThreadPinInfo>, String> {
+    if let Some(db) = state.db.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        let pins = db.list_pinned_threads().map_err(|e| e.to_string())?;
+        return Ok(pins.into_iter().map(|p| ThreadPinInfo { thread_id: p.thread_id, pinned_at: p.pinned_at }).collect());
+    }
+    Ok(Vec::new())
+}
+
+/// Arm (secs > 0) or clear a thread's disappearing-message timer (§2.3).
+/// Returns the pruned count so the UI can report what vanished.
+#[tauri::command]
+fn set_thread_ttl(state: State<'_, AppState>, thread_id: i64, disappear_after_secs: Option<i64>) -> Result<usize, String> {
+    if let Some(db) = state.db.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        db.set_thread_ttl(thread_id, disappear_after_secs).map_err(|e| e.to_string())?;
+        let pruned = db.prune_expired_messages().map_err(|e| e.to_string())?;
+        // Refresh the in-memory cache so expired rows vanish immediately.
+        let mut messages = state.messages.lock().unwrap_or_else(|e| e.into_inner());
+        let now_s = now_epoch_secs();
+        messages.retain(|m| m.expires_at.map(|e| e > now_s).unwrap_or(true));
+        return Ok(pruned);
+    }
+    Ok(0)
+}
+
+/// Post a 24h-by-default story (§2.1/§2.3). Returns the new row id.
+#[tauri::command]
+fn create_story(state: State<'_, AppState>, author: String, content: String, mime: Option<String>, ttl_secs: Option<i64>) -> Result<StoryInfo, String> {
+    let db_guard = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(db) = db_guard.as_ref() else { return Err("Database not open".to_string()); };
+    let id = db.create_story(&author, &content, mime.as_deref(), ttl_secs).map_err(|e| e.to_string())?;
+    let rows = db.list_active_stories().map_err(|e| e.to_string())?;
+    let s = rows.into_iter().find(|s| s.id == id).ok_or("Story lost on read-back")?;
+    Ok(StoryInfo { id: s.id, author: s.author, content: s.content, mime: s.mime, created_at: s.created_at, expires_at: s.expires_at })
+}
+
+#[tauri::command]
+fn get_stories(state: State<'_, AppState>) -> Result<Vec<StoryInfo>, String> {
+    if let Some(db) = state.db.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        let rows = db.list_active_stories().map_err(|e| e.to_string())?;
+        return Ok(rows.into_iter().map(|s| StoryInfo { id: s.id, author: s.author, content: s.content, mime: s.mime, created_at: s.created_at, expires_at: s.expires_at }).collect());
+    }
+    Ok(Vec::new())
+}
+
+fn now_epoch_secs() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
 /// Builds a BridgeRegistry with all 8 engine bridges and initializes the
 /// candidate bridges. Production bridges are honest transports: as of
 /// v1.20.2 none of them has a live network implementation, so
@@ -1296,6 +1516,9 @@ async fn send_message(
             is_outgoing: true,
             status,
             reactions: vec![],
+            reply_to_message_id: None,
+            quoted_preview: None,
+            expires_at: None,
         };
         messages.push(item.clone());
         item
@@ -2395,6 +2618,8 @@ fn main() {
             add_contact,
             get_messages,
             react_to_message,
+            send_typing,
+            get_typing,
             send_message,
             attach_file,
             get_attachments,
@@ -2438,6 +2663,13 @@ fn main() {
             check_payment_confirmations,
             get_daemon_status,
             subscribe_daemon_events,
+            set_message_reply,
+            get_replies,
+            set_thread_pin,
+            get_pinned_threads,
+            set_thread_ttl,
+            create_story,
+            get_stories,
             quit_app
         ])
         .run(tauri::generate_context!())
@@ -2456,10 +2688,14 @@ mod tests {
         assert_eq!(contacts.len(), 4);
         assert_eq!(contacts[0].primary_protocol, "Signal");
 
+        // Honesty seeds: skeleton bridges boot Offline/disconnected (no live
+        // transport), never Connected. See TODO:146 / bridge-honesty fix.
         let bridges = state.bridges.lock().unwrap();
-        assert!(bridges.iter().any(|b| b.protocol == "Signal" && b.connected));
-        assert!(bridges.iter().any(|b| b.protocol == "Matrix" && b.connected));
-        assert!(bridges.iter().any(|b| b.protocol == "Discord" && b.connected));
+        for proto in ["Signal", "Matrix", "Discord", "SMS"] {
+            let b = bridges.iter().find(|b| b.protocol == proto).expect("bridge seed missing");
+            assert!(!b.connected, "{proto} must boot disconnected");
+            assert!(b.status.contains("Offline"), "{proto} status must say Offline, got {}", b.status);
+        }
     }
 
     #[test]
@@ -2480,6 +2716,9 @@ mod tests {
                 is_outgoing: true,
                 status: "dispatched".to_string(),
                 reactions: vec![],
+                reply_to_message_id: None,
+                quoted_preview: None,
+                expires_at: None,
             });
             Ok(())
         };

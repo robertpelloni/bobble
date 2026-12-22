@@ -103,6 +103,52 @@ pub struct ConversationMessage {
     /// `serde(default)` keeps pre-reaction serialized snapshots parseable.
     #[serde(default)]
     pub reactions: Vec<MessageReaction>,
+    /// Side-discussion threading (parity tier §2.4–2.5): the parent message
+    /// this message replies to, if any. `None` = top-level message.
+    /// `serde(default)` keeps pre-thread snapshots parseable.
+    #[serde(default)]
+    pub reply_to_message_id: Option<i64>,
+    /// Quoted snippet of the parent message, captured at reply time so the
+    /// thread pane renders even if the parent is later pruned by a TTL.
+    #[serde(default)]
+    pub quoted_preview: Option<String>,
+    /// Disappearing-message expiry (parity tier §2.3): epoch seconds after
+    /// which this row must be pruned. `None` = keep. Enforced by
+    /// `Database::prune_expired_messages`, never display-only.
+    #[serde(default)]
+    pub expires_at: Option<i64>,
+}
+
+/// A pinned conversation fast-access entry (parity tier §2.6). Pins are
+/// engine state in `thread_pins`, ordered by `pinned_at` — the UI grid
+/// renders this order and never invents its own.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ThreadPin {
+    pub thread_id: i64,
+    pub pinned_at: i64,
+}
+
+/// Per-thread disappearing-message timer (parity tier §2.3). `None`
+/// (no row) = keep forever. New messages in the thread inherit
+/// `now + disappear_after_secs` as `expires_at`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ThreadTtl {
+    pub thread_id: i64,
+    pub disappear_after_secs: i64,
+}
+
+/// An ephemeral 24h story/status post (parity tier §2.1/§2.3). Expiry is
+/// enforced in the store (`list_active_stories` filters + prunes) — the
+/// surface renders only what this store returns, never timer theater.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StoryPost {
+    pub id: i64,
+    pub author: String,
+    pub content: String,
+    #[serde(default)]
+    pub mime: String,
+    pub created_at: i64,
+    pub expires_at: i64,
 }
 
 /// A single emoji reaction on a message — the parity-tier feature every

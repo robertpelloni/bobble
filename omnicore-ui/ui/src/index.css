@@ -7,3 +7,60 @@ html, body, #root {
   padding: 0;
   width: 100%;
 }
+
+/* White-label brand tokens (docs/ai/design/ui-parity.md §4) — flagship
+   defaults, matching brand.ts DEFAULT_BRAND. A white-labeled build overrides
+   these values (from a brand JSON via brandCssVars, applied at the App root);
+   layout stays byte-identical. Adopted so far: main font, submit-button
+   accent/contrast/radius, People avatars, main surface — the rest still uses
+   raw slate/violet values until migrated onto the utilities below. */
+:root {
+  --brand-name: 'OmniCore';
+  --brand-logo: '';
+  --brand-accent: #7c3aed;
+  --brand-accent-contrast: #ffffff;
+  --brand-surface: #0f172a;
+  --brand-surface-2: #1e293b;
+  --brand-text: #e2e8f0;
+  --brand-muted: #94a3b8;
+  --brand-bubble-out: #7c3aed;
+  --brand-bubble-in: #1e293b;
+  --brand-radius: 12px;
+  --brand-font: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+}
+
+/* Parity geometry (ui-parity.md §2.7/§5/§6): layout variants change shape
+   only — same handlers, state, and honesty contract. */
+/* Root nav densities */
+.layout-nav-whatsapp aside { width: 19rem; }
+.layout-nav-signal aside { width: 18rem; }
+.layout-nav-discord aside { width: 20rem; }
+/* Thread-row geometries: whatsapp (avatar+name+preview+time+unread),
+   imessage (tighter bubbles, centered), slack (denser rows, square) */
+.layout-row-whatsapp { border-radius: 8px; }
+.layout-row-imessage { border-radius: 18px; }
+.layout-row-imessage .max-w-xl { max-width: 70%; }
+.layout-row-slack { border-radius: 4px; }
+.layout-row-slack .p-3\.5 { padding: 0.5rem 0.75rem; }
+/* Composer geometries: pill (default), toolbar (taller, bordered),
+   capsule (fully rounded input) */
+.layout-composer-pill input[type="text"] { border-radius: 9999px; }
+.layout-composer-toolbar { border-top-width: 2px; }
+.layout-composer-capsule input[type="text"] { border-radius: 12px; }
+/* Brand token application: key surfaces read the roles, so a white-label
+   build re-colors without touching layout. */
+main { font-family: var(--brand-font); }
+button[type="submit"] { background: var(--brand-accent); color: var(--brand-accent-contrast); border-radius: var(--brand-radius); }
+/* Brand utilities (Tailwind v4 companion): opt-in classes so remaining
+   components can migrate off raw slate/violet values without touching layout.
+   Zero visual change on flagship — these are unused until adopted. */
+.bg-brand-accent { background-color: var(--brand-accent); }
+.text-brand-accent-contrast { color: var(--brand-accent-contrast); }
+.bg-brand-surface { background-color: var(--brand-surface); }
+.bg-brand-surface-2 { background-color: var(--brand-surface-2); }
+.text-brand-text { color: var(--brand-text); }
+.text-brand-muted { color: var(--brand-muted); }
+.bg-brand-bubble-out { background-color: var(--brand-bubble-out); }
+.bg-brand-bubble-in { background-color: var(--brand-bubble-in); }
+.rounded-brand { border-radius: var(--brand-radius); }
+.font-brand { font-family: var(--brand-font); }

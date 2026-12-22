@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { daemon } from '../services/daemon';
 import { type SurfaceMode } from '../lib/uiMode';
+import { DEFAULT_BRAND } from '../lib/brand';
 import {
   View,
   Text,
@@ -77,7 +78,7 @@ export const SettingsScreen: React.FC<{
             <Switch
               value={surface === 'omni'}
               onValueChange={onToggleSurface}
-              trackColor={{ false: '#334155', true: '#7c3aed' }}
+              trackColor={{ false: '#334155', true: DEFAULT_BRAND.accent }}
             />
           </View>
         </View>
@@ -153,17 +154,17 @@ const styles = StyleSheet.create({
   },
   header: {
     padding: 16,
-    backgroundColor: '#0f172a',
+    backgroundColor: DEFAULT_BRAND.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#1e293b',
+    borderBottomColor: DEFAULT_BRAND.surface2,
   },
   title: {
-    color: '#ffffff',
+    color: DEFAULT_BRAND.accentContrast,
     fontSize: 18,
     fontWeight: 'bold',
   },
   subtitle: {
-    color: '#94a3b8',
+    color: DEFAULT_BRAND.muted,
     fontSize: 12,
     marginTop: 2,
   },
@@ -171,11 +172,11 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   section: {
-    backgroundColor: '#0f172a',
+    backgroundColor: DEFAULT_BRAND.surface,
     padding: 16,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#1e293b',
+    borderColor: DEFAULT_BRAND.surface2,
     marginBottom: 16,
   },
   sectionTitle: {
@@ -196,14 +197,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#334155',
     borderRadius: 8,
-    color: '#ffffff',
+    color: DEFAULT_BRAND.accentContrast,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 13,
   },
   monoInput: {
     fontFamily: 'monospace',
-    color: '#94a3b8',
+    color: DEFAULT_BRAND.muted,
     fontSize: 11,
   },
   row: {
@@ -216,7 +217,7 @@ const styles = StyleSheet.create({
     paddingRight: 12,
   },
   rowLabel: {
-    color: '#ffffff',
+    color: DEFAULT_BRAND.accentContrast,
     fontSize: 14,
     fontWeight: '600',
   },
@@ -226,7 +227,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   actionButton: {
-    backgroundColor: '#1e293b',
+    backgroundColor: DEFAULT_BRAND.surface2,
     borderWidth: 1,
     borderColor: '#3b82f6',
     borderRadius: 8,

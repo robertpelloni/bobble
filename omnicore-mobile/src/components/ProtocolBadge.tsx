@@ -1,5 +1,6 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
+import { DEFAULT_BRAND } from '../lib/brand';
 
 interface ProtocolBadgeProps {
   protocol: string;
@@ -48,7 +49,7 @@ const styles = StyleSheet.create({
     marginRight: 6,
   },
   text: {
-    color: '#ffffff',
+    color: DEFAULT_BRAND.accentContrast,
     fontSize: 11,
     fontWeight: 'bold',
   },

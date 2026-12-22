@@ -66,6 +66,10 @@ export class DaemonClient {
     this.handlers.push(handler);
   }
 
+  offEvent(handler: DaemonEventHandler): void {
+    this.handlers = this.handlers.filter((h) => h !== handler);
+  }
+
   connect(): Promise<boolean> {
     return new Promise((resolve) => {
       try {
@@ -238,6 +242,58 @@ export class DaemonClient {
 
   checkPaymentConfirmations(): Promise<DaemonCallResult> {
     return this.call('CheckPaymentConfirmations', null);
+  }
+
+  // ---- Typing indicator RPCs (parity tier, ui-parity.md §2.6) ----
+  // Ephemeral only (3s TTL, never persisted). Payload keys are snake_case
+  // to match the engine serde surface (server.rs DaemonRequest).
+  sendTyping(conversationId: string, author: string, isTyping: boolean): Promise<DaemonCallResult> {
+    return this.call('SendTyping', { conversation_id: conversationId, author, is_typing: isTyping });
+  }
+
+  getTyping(conversationId: string): Promise<DaemonCallResult> {
+    return this.call('GetTyping', { conversation_id: conversationId });
+  }
+
+  // ---- Reaction RPC (parity tier, reactions slice v1.20.24) ----
+  // Toggle an emoji reaction through the shared ledger (server.rs
+  // ReactToMessage). Payload keys are snake_case to match the engine
+  // serde surface; message_id is the ledger row id (i64). Callers must
+  // only send ids parsed from `db_<n>` message ids — fixture/demo ids
+  // (m1, m_<ts>) have no ledger row and stay session-local, mirroring
+  // the desktop `react_to_message` db_* vs msg_* split.
+  sendReaction(messageId: number, emoji: string, author: string): Promise<DaemonCallResult> {
+    return this.call('ReactToMessage', { message_id: messageId, emoji, author });
+  }
+
+  // ---- Tier-3 parity RPCs (threads / pins / TTLs / stories) ----
+  // Engine-backed (server.rs + db.rs); payload keys are snake_case.
+  setMessageReply(messageId: number, replyTo: number): Promise<DaemonCallResult> {
+    return this.call('SetMessageReply', { message_id: messageId, reply_to: replyTo });
+  }
+
+  getReplies(messageId: number): Promise<DaemonCallResult> {
+    return this.call('GetReplies', { message_id: messageId });
+  }
+
+  setThreadPin(threadId: number, pinned: boolean): Promise<DaemonCallResult> {
+    return this.call('SetThreadPin', { thread_id: threadId, pinned });
+  }
+
+  getPinnedThreads(): Promise<DaemonCallResult> {
+    return this.call('GetPinnedThreads', {});
+  }
+
+  setThreadTtl(threadId: number, disappearAfterSecs: number | null): Promise<DaemonCallResult> {
+    return this.call('SetThreadTtl', { thread_id: threadId, disappear_after_secs: disappearAfterSecs });
+  }
+
+  createStory(author: string, content: string, mime: string | null, ttlSecs: number | null): Promise<DaemonCallResult> {
+    return this.call('CreateStory', { author, content, mime, ttl_secs: ttlSecs });
+  }
+
+  getStories(): Promise<DaemonCallResult> {
+    return this.call('GetStories', {});
   }
 
   disconnect(): void {

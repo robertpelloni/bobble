@@ -22,6 +22,7 @@ import { daemon, DaemonCallResult } from '../services/daemon';
 // vectors mirror the Rust parse tests for cross-surface parity).
 import { AssetId, ASSET_TICKER, parseAmountToBase, formatBase } from '../lib/amounts';
 export type { AssetId } from '../lib/amounts';
+import { DEFAULT_BRAND } from '../lib/brand';
 
 interface WalletRow {
   asset: string;
@@ -247,31 +248,31 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#020617' },
   content: { padding: 16, paddingBottom: 40 },
   heading: { color: '#f1f5f9', fontSize: 22, fontWeight: '700', marginBottom: 4 },
-  subheading: { color: '#94a3b8', fontSize: 13, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 1, marginTop: 18, marginBottom: 6 },
+  subheading: { color: DEFAULT_BRAND.muted, fontSize: 13, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 1, marginTop: 18, marginBottom: 6 },
   help: { color: '#64748b', fontSize: 12, lineHeight: 17, marginBottom: 6 },
   statusLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
-  notice: { color: '#e2e8f0', fontSize: 12, backgroundColor: '#0f172a', borderColor: '#1e293b', borderWidth: 1, borderRadius: 8, padding: 10, marginBottom: 8 },
+  notice: { color: DEFAULT_BRAND.text, fontSize: 12, backgroundColor: DEFAULT_BRAND.surface, borderColor: DEFAULT_BRAND.surface2, borderWidth: 1, borderRadius: 8, padding: 10, marginBottom: 8 },
   pill: { fontSize: 11, fontWeight: '600', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, overflow: 'hidden' },
   pillOk: { backgroundColor: '#052e2b', color: '#34d399' },
   pillBad: { backgroundColor: '#2d1117', color: '#f87171' },
   link: { color: '#60a5fa', fontSize: 13, fontWeight: '600' },
-  card: { backgroundColor: '#0f172a', borderColor: '#1e293b', borderWidth: 1, borderRadius: 10, padding: 12, marginBottom: 8 },
+  card: { backgroundColor: DEFAULT_BRAND.surface, borderColor: DEFAULT_BRAND.surface2, borderWidth: 1, borderRadius: 10, padding: 12, marginBottom: 8 },
   cardFailed: { borderColor: '#7f1d1d' },
   cardConfirmed: { borderColor: '#065f46' },
   cardHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   cardTitle: { color: '#fbbf24', fontSize: 14, fontWeight: '700' },
   cardBody: { color: '#cbd5e1', fontSize: 12, marginTop: 4 },
-  statusText: { color: '#94a3b8', fontSize: 11 },
+  statusText: { color: DEFAULT_BRAND.muted, fontSize: 11 },
   errorText: { color: '#fca5a5', fontSize: 12, marginTop: 4 },
   mono: { color: '#64748b', fontSize: 10, fontFamily: 'monospace', marginTop: 4 },
   row: { flexDirection: 'row', gap: 8, marginBottom: 8 },
   rowSpaced: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  assetChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, backgroundColor: '#1e293b' },
+  assetChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, backgroundColor: DEFAULT_BRAND.surface2 },
   assetChipActive: { backgroundColor: '#1d4ed8' },
-  chipText: { color: '#e2e8f0', fontSize: 12, fontWeight: '600' },
-  input: { backgroundColor: '#020617', borderColor: '#1e293b', borderWidth: 1, borderRadius: 8, color: '#e2e8f0', paddingHorizontal: 10, paddingVertical: 8, fontSize: 13, marginBottom: 8 },
+  chipText: { color: DEFAULT_BRAND.text, fontSize: 12, fontWeight: '600' },
+  input: { backgroundColor: '#020617', borderColor: DEFAULT_BRAND.surface2, borderWidth: 1, borderRadius: 8, color: DEFAULT_BRAND.text, paddingHorizontal: 10, paddingVertical: 8, fontSize: 13, marginBottom: 8 },
   primaryButton: { backgroundColor: '#1d4ed8', borderRadius: 8, paddingVertical: 10, alignItems: 'center' },
-  primaryButtonText: { color: '#ffffff', fontWeight: '700', fontSize: 13 },
-  secondaryButton: { backgroundColor: '#1e293b', borderRadius: 8, paddingVertical: 10, alignItems: 'center' },
-  secondaryButtonText: { color: '#e2e8f0', fontWeight: '700', fontSize: 13 },
+  primaryButtonText: { color: DEFAULT_BRAND.accentContrast, fontWeight: '700', fontSize: 13 },
+  secondaryButton: { backgroundColor: DEFAULT_BRAND.surface2, borderRadius: 8, paddingVertical: 10, alignItems: 'center' },
+  secondaryButtonText: { color: DEFAULT_BRAND.text, fontWeight: '700', fontSize: 13 },
 });
